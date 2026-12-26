@@ -53,7 +53,7 @@ public final class HitFeedback {
     public static InteractionResult attack(Player player, Level level, InteractionHand hand, Entity entity, EntityHitResult hit) {
         try {
             if (!broken && config().enabled && player == Minecraft.getInstance().player
-                    && entity instanceof LivingEntity target && !(entity instanceof ArmorStand) && target.isAlive()) {
+                    && entity instanceof LivingEntity target && !(entity instanceof ArmorStand) && target.isAlive() && isMob(target)) {
                 double now = HitMarker.now();
                 actionAt = now;
                 targets.put(target.getId(), new Target(target, now));
@@ -119,7 +119,7 @@ public final class HitFeedback {
             double best = 5;
             for (LivingEntity mob : mobs) {
                 double distance = distance(mob, stand);
-                if (distance < best && !dead.contains(mob.getId())) {
+                if (distance < best && !dead.contains(mob.getId()) && isMob(mob)) {
                     best = distance;
                     nearest = mob;
                 }
@@ -146,6 +146,25 @@ public final class HitFeedback {
             boolean died = target.entity.getHealth() <= 0f;
             if (age < (died ? 3000 : 800) && dead.add(target.entity.getId())) kill(MARKER, config(), now);
         }
+    }
+
+    /**
+     * NPCs like the Bazaar are players or villagers with "CLICK" above them. Mobs that look like players
+     * have their health there instead.
+     */
+    private static boolean isMob(LivingEntity target) {
+        boolean health = false;
+        for (Entity e : Minecraft.getInstance().level.entitiesForRendering()) {
+            if (!(e instanceof ArmorStand stand)) continue;
+            double x = e.getX() - target.getX(), y = e.getY() - target.getY(), z = e.getZ() - target.getZ();
+            if (x * x + z * z > 1 || y < -2 || y > 5) continue;
+            Component name = stand.getCustomName();
+            if (name == null) continue;
+            String text = FORMATTING.matcher(name.getString()).replaceAll("").strip();
+            if (text.equals("CLICK")) return false;
+            health |= text.contains("❤");
+        }
+        return health || !(target instanceof Player);
     }
 
     private static double distance(Entity a, Entity b) {
