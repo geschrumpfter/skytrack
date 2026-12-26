@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "skytrack",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "name": "SkyTrack — Ghost Profit Tracker",
   "description": "Sleek, modern Hypixel Skyblock Profit Tracker for Fabric 26.3. Focused on Ghosts in The Mist with live Bazaar/NPC pricing, Magic Find averaging, Combat XP & Pet Leveling timers, and interactive inventory controls.",
   "authors": [
@@ -11,7 +11,7 @@
   "environment": "client",
   "entrypoints": {
     "client": [
-      "de.eldin.skytrack.SkyTrackClient"
+      "de.eldin.skytrack.SkyTrackEntry"
     ]
   },
   "depends": {

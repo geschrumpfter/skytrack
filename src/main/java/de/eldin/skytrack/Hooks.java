@@ -30,7 +30,7 @@ final class Hooks {
         ClientReceiveMessageEvents.ALLOW_GAME.register(early, (message, overlay) -> {
             try {
                 SkyTrackClient.getTracker().onGameMessage(message, overlay);
-            } catch (Exception e) {
+            } catch (Exception | LinkageError e) {
                 SkyTrackClient.LOGGER.warn("SkyTrack message handling failed", e);
             }
             return true;
@@ -50,7 +50,6 @@ final class Hooks {
             SkyTrackClient.getConfig().flush();
         });
 
-        Updater.start(SkyTrackClient.getConfig());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.player == null) return;
             String ready = Updater.pollNotice();

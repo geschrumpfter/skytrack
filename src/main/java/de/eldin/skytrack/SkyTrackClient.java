@@ -44,12 +44,13 @@ public final class SkyTrackClient implements ClientModInitializer {
     private static KeyMapping openConfigKey;
     private static KeyMapping openEditorKey;
 
+    private static boolean tickFailed = false;
     private static boolean openConfigNextTick = false;
     private static boolean openEditorNextTick = false;
 
     @Override
     public void onInitializeClient() {
-        config = SkyTrackConfig.load();
+        config = SkyTrackEntry.config;
         data = GhostSessionData.load();
         priceService = new SkyblockPriceService();
         priceService.start();
@@ -101,7 +102,13 @@ public final class SkyTrackClient implements ClientModInitializer {
                 client.gui.setScreen(new SkyTrackConfigScreen(tracker, hudOverlay));
             }
 
-            tracker.onClientTick(client);
+            if (tickFailed) return;
+            try {
+                tracker.onClientTick(client);
+            } catch (RuntimeException | LinkageError e) {
+                tickFailed = true;
+                LOGGER.error("SkyTrack tracking switched off after an error", e);
+            }
         });
 
         // Action bar & Chat listener (Combat XP, Rare Drops, Magic Find, 1M drop, Pet events)

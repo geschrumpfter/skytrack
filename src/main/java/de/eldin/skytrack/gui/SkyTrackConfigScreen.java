@@ -20,6 +20,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,7 @@ public final class SkyTrackConfigScreen extends Screen {
     private final GhostHudOverlay hudOverlay;
     private final SkyTrackConfig config;
 
+    private boolean failed;
     private Category activeCategory = Category.GHOSTS;
     private boolean settingsExpanded = true;
     private boolean detailsExpanded = true;
@@ -169,6 +171,16 @@ public final class SkyTrackConfigScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+        if (failed) return;
+        try {
+            drawScreen(graphics, mouseX, mouseY, delta);
+        } catch (RuntimeException | LinkageError e) {
+            failed = true;
+            LoggerFactory.getLogger("skytrack").error("SkyTrack settings could not be drawn", e);
+        }
+    }
+
+    private void drawScreen(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         zones.clear();
         overlayZones.clear();
         recomputeLayout();
