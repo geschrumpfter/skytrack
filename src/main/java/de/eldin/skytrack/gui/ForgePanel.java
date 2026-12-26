@@ -3,10 +3,12 @@ package de.eldin.skytrack.gui;
 import de.eldin.skytrack.config.SkyTrackConfig;
 import de.eldin.skytrack.forge.ForgeBook;
 import de.eldin.skytrack.forge.ForgeCategory;
+import de.eldin.skytrack.forge.ForgeShopping;
 import de.eldin.skytrack.forge.ForgeSlots;
 import de.eldin.skytrack.market.SkyblockPriceService;
 import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.util.FormatUtil;
+import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -21,6 +23,7 @@ final class ForgePanel {
         String search();
         boolean searching();
         void startSearch();
+        void scrollToTop();
         void number(String title, String subtitle, String initial, Consumer<Double> onSave);
     }
 
@@ -50,10 +53,11 @@ final class ForgePanel {
         double speed = tracker.getForgeSpeed();
         update(prices, speed);
 
+        if (tracker.getForgeShopping().recipe() != null) return shopping(g, zones, prices, speed, mx, my, x, y, w);
         y = info(g, prices, speed, x, y, w);
         y = controls(g, zones, mx, my, x, y, w);
         y = chips(g, zones, mx, my, x, y, w);
-        return table(g, prices, x, y, w, top, bottom);
+        return table(g, zones, mx, my, prices, x, y, w, top, bottom);
     }
 
     private void update(SkyblockPriceService prices, double speed) {
@@ -180,7 +184,7 @@ final class ForgePanel {
 
     // === Table ===
 
-    private int table(Canvas g, SkyblockPriceService prices, int x, int y, int w, int top, int bottom) {
+    private int table(Canvas g, List<SkyTrackConfigScreen.Zone> zones, int mx, int my, SkyblockPriceService prices, int x, int y, int w, int top, int bottom) {
         // Right edges of the number columns
         float hour = x + w - 10, profit = hour - w * 0.11f, time = profit - w * 0.125f, sells = time - w * 0.095f, cost = sells - w * 0.105f;
         float mats = x + w * 0.24f, matsW = cost - w * 0.08f - mats;
@@ -209,7 +213,14 @@ final class ForgePanel {
         for (ForgeBook.Flip flip : flips) {
             List<String> lines = wrapped.computeIfAbsent(flip.recipe().id(), k -> wrap(flip, matsW));
             int h = Math.max(30, Math.round(lines.size() * LINE) + 11);
-            if (y + h >= top && y <= bottom) row(g, flip, lines, x, y, w, h, mats, cost, sells, time, profit, hour);
+            if (y + h >= top && y <= bottom) {
+                if (RenderUtil.inside(mx, my, x, y, w, h)) g.round(x + 2, y + 1, w - 4, h - 1, 6, 0x1CFF7D3C);
+                row(g, flip, lines, x, y, w, h, mats, cost, sells, time, profit, hour);
+                zones.add(new SkyTrackConfigScreen.Zone(x, y, w, h, () -> {
+                    tracker.getForgeShopping().open(flip.recipe());
+                    host.scrollToTop();
+                }));
+            }
             y += h + 1;
         }
         g.text("Profit / hr is per forge slot. AH prices: eliteskyblock.com, after auction fees. Items marked AH can take a while to sell.",
@@ -258,6 +269,107 @@ final class ForgePanel {
         g.textRight(plus, profit, mid - 1.7f, TEXT, Painter.SEMIBOLD, GREEN);
         g.textRight(FormatUtil.percent1(f.margin()), profit, mid + 9.5f, 6.4f, Painter.MEDIUM, RenderUtil.COL_TEXT_DIM);
         g.textRight(FormatUtil.compact(f.perHour()), hour, base, TEXT, Painter.SEMIBOLD, GREEN);
+    }
+
+    // === Shopping list ===
+
+    private int shopping(Canvas g, List<SkyTrackConfigScreen.Zone> zones, SkyblockPriceService prices, double speed,
+                         int mx, int my, int x, int y, int w) {
+        ForgeShopping shop = tracker.getForgeShopping();
+        ForgeBook.Recipe r = shop.recipe();
+        int slots = config.forgeSlots;
+        ForgeBook.Flip flip = ForgeBook.value(r, prices, config, speed);
+
+        // Back
+        boolean hov = RenderUtil.inside(mx, my, x, y, 74, 18);
+        g.round(x, y, 74, 18, 9, hov ? RenderUtil.COL_CONTROL_HOV : RenderUtil.COL_CONTROL);
+        g.textCenter("< All flips", x + 37, y + 12, TEXT, Painter.SEMIBOLD, RenderUtil.COL_TEXT_SOFT);
+        zones.add(new SkyTrackConfigScreen.Zone(x, y, 74, 18, () -> {
+            shop.close();
+            host.scrollToTop();
+        }));
+        y += 24;
+
+        // Item, slots and result
+        RenderUtil.drawCard(g, x, y, w, 74, 8, RenderUtil.COL_CARD, RenderUtil.COL_BORDER);
+        g.item(r.category().icon(), x + 12, y + 9, 1.2f);
+        g.text(RenderUtil.trim(shortName(r.name()), w - 170, 12, Painter.BOLD), x + 38, y + 18, 12, Painter.BOLD, RenderUtil.COL_TEXT);
+        String time = FormatUtil.durationShort(r.seconds() * 1000L, 60_000L);
+        if (flip != null && !FormatUtil.durationShort(Math.max(1000L, Math.round(flip.seconds() * 1000.0)), 60_000L).equals(time)) {
+            time = FormatUtil.durationShort(Math.max(1000L, Math.round(flip.seconds() * 1000.0)), 60_000L) + " while farming, normally " + time;
+        }
+        g.text(time, x + 38, y + 29, SMALL, Painter.MEDIUM, RenderUtil.COL_TEXT_MUTED);
+        if (flip != null) {
+            boolean gain = flip.profit() >= 0.0;
+            g.textRight((gain ? "+" : "") + FormatUtil.compact(flip.profit() * slots), x + w - 14, y + 19, 13, Painter.BOLD, gain ? GREEN : RenderUtil.COL_RED);
+            g.textRight("profit for " + slots + (slots == 1 ? " slot" : " slots"), x + w - 14, y + 29, SMALL, Painter.MEDIUM, RenderUtil.COL_TEXT_MUTED);
+        }
+        g.fill(x + 12, y + 38, x + w - 12, y + 38.6f, RenderUtil.COL_DIVIDER);
+        g.text("FORGE SLOTS", x + 14, y + 58.5f, 7, Painter.LABEL, RenderUtil.COL_TEXT_MUTED);
+        int px = x + 76;
+        for (int i = 1; i <= ForgeShopping.MAX_SLOTS; i++, px += 27) {
+            int n = i;
+            boolean on = i == slots, over = RenderUtil.inside(mx, my, px, y + 45, 23, 21);
+            g.round(px, y + 45, 23, 21, 7, on ? RenderUtil.COL_ACCENT : over ? RenderUtil.COL_CONTROL_HOV : RenderUtil.COL_CONTROL);
+            g.textCenter(Integer.toString(i), px + 11.5f, y + 59, 9.4f, Painter.BOLD, on ? 0xFF14191B : RenderUtil.COL_TEXT);
+            zones.add(new SkyTrackConfigScreen.Zone(px, y + 45, 23, 21, () -> set(() -> config.forgeSlots = n)));
+        }
+        if (flip != null) {
+            g.textRight("Cost " + FormatUtil.compact(flip.cost() * slots) + "   Sells " + FormatUtil.compact(flip.sells() * slots),
+                    x + w - 14, y + 58.5f, TEXT, Painter.SEMIBOLD, RenderUtil.COL_TEXT_SOFT);
+        }
+        y += 82;
+
+        g.text("SHOPPING LIST", x + 4, y + 7, 7, Painter.LABEL, RenderUtil.COL_TEXT_MUTED);
+        y += 13;
+        for (ForgeBook.Input in : r.inputs()) {
+            material(g, zones, prices, shop, in, slots, mx, my, x, y, w);
+            y += 37;
+        }
+        g.text("Click an item: the amount is copied and the Bazaar opens. Close it and you are back here.",
+                x + 4, y + 9, SMALL, Painter.MEDIUM, RenderUtil.COL_TEXT_DIM);
+        g.text("Purchases are ticked off by themselves. Click the circle for items you already have.",
+                x + 4, y + 19, SMALL, Painter.MEDIUM, RenderUtil.COL_TEXT_DIM);
+        return y + 26;
+    }
+
+    private void material(Canvas g, List<SkyTrackConfigScreen.Zone> zones, SkyblockPriceService prices, ForgeShopping shop,
+                          ForgeBook.Input in, int slots, int mx, int my, int x, int y, int w) {
+        boolean coins = in.id().equals("SKYBLOCK_COIN"), bazaar = prices.isOnBazaar(in.id());
+        double price = coins ? 1.0 : prices.buyPrice(in.id(), config.forgeOrders);
+        boolean buyable = !coins && price > 0.0;
+        int total = in.count() * slots, missing = shop.missing(in, slots);
+        boolean done = missing == 0, hov = !coins && RenderUtil.inside(mx, my, x + 28, y, w - 28, 33);
+
+        g.round(x, y, w, 33, 8, hov ? 0xFF232D30 : RenderUtil.COL_CARD);
+        g.outline(x, y, w, 33, 8, done ? 0x803DDC97 : hov ? RenderUtil.COL_ACCENT : RenderUtil.COL_BORDER);
+
+        // Circle: share already bought
+        float cx = x + 17, cy = y + 16.5f;
+        g.arc(cx, cy, 7.5f, 1.7f, 1f, 0xFF36444A);
+        if (done) {
+            g.round(cx - 8.3f, cy - 8.3f, 16.6f, 16.6f, 8.3f, GREEN);
+            g.check(cx - 5, cy - 5, 10, 0xFF10201A);
+        } else if (missing < total) {
+            g.arc(cx, cy, 7.5f, 1.7f, 1f - missing / (float) total, GREEN);
+        }
+        zones.add(new SkyTrackConfigScreen.Zone(x, y, 28, 33, () -> shop.toggle(in, slots)));
+
+        g.text(RenderUtil.trim(coins ? "Coins" : shortName(in.name()), w * 0.42f, 9.4f, Painter.SEMIBOLD), x + 34, y + 14.5f, 9.4f, Painter.SEMIBOLD,
+                done ? RenderUtil.COL_TEXT_MUTED : RenderUtil.COL_TEXT);
+        String detail = slots > 1 ? FormatUtil.integer(in.count()) + " x " + slots + " slots" : "1 slot";
+        if (!coins) detail += buyable ? "  •  " + FormatUtil.compact(price) + " each" : "  •  Cannot be bought";
+        g.text(detail, x + 34, y + 25, SMALL, Painter.MEDIUM, buyable || coins ? RenderUtil.COL_TEXT_MUTED : RenderUtil.COL_AMBER);
+
+        String amount = coins ? FormatUtil.compact(total) : FormatUtil.integer(done ? total : missing);
+        g.textRight(amount, x + w - 14, y + 16, 12.5f, Painter.BOLD, done ? GREEN : RenderUtil.COL_ACCENT_BRIGHT);
+        String below = done ? "Done" : hov ? (buyable ? (bazaar ? "Copy & open Bazaar" : "Copy & open AH") : "Copy")
+                : shop.copied().equals(in.id()) ? "Copied" : buyable ? FormatUtil.compact(price * missing) + " coins" : "";
+        g.textRight(below, x + w - 14, y + 26, SMALL, Painter.SEMIBOLD, done ? GREEN : hov ? RenderUtil.COL_TEXT : RenderUtil.COL_TEXT_MUTED);
+        if (!coins) {
+            zones.add(new SkyTrackConfigScreen.Zone(x + 28, y, w - 28, 33,
+                    () -> shop.shop(Minecraft.getInstance(), in, slots, bazaar, buyable)));
+        }
     }
 
     private List<String> wrap(ForgeBook.Flip f, float width) {

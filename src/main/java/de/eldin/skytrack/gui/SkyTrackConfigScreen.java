@@ -122,10 +122,22 @@ public final class SkyTrackConfigScreen extends Screen {
             }
 
             @Override
+            public void scrollToTop() {
+                scrollY = 0.0;
+            }
+
+            @Override
             public void number(String title, String subtitle, String initial, Consumer<Double> onSave) {
                 openNumericModal(title, subtitle, initial, onSave);
             }
         });
+    }
+
+    /** The settings, opened at the forge tab. */
+    public static SkyTrackConfigScreen forge(GhostTracker tracker, GhostHudOverlay hud) {
+        SkyTrackConfigScreen screen = new SkyTrackConfigScreen(tracker, hud);
+        screen.activeCategory = Category.FORGE;
+        return screen;
     }
 
     /** Typing only reaches the edit box that the screen itself has focused. */
@@ -349,7 +361,7 @@ public final class SkyTrackConfigScreen extends Screen {
         };
         String sub = switch (activeCategory) {
             case GHOSTS -> "Configure profit tracking, pricing, summary lines, and display details for The Mist.";
-            case FORGE -> "What earns the most in the forge while you kill ghosts. Click a group to hide it.";
+            case FORGE -> "Click an item for its shopping list, or a group to hide it.";
             case HUD_LAYOUT -> "Size, position and look of the Profit HUD.";
             case COMBAT_PETS -> "Configure Max Magic Find target for Ghosts and Dragon pet level caps.";
             case API_PRICES -> "Live Bazaar Instant Sell, Sell Offer, and official Hypixel NPC prices.";
@@ -490,6 +502,13 @@ public final class SkyTrackConfigScreen extends Screen {
                     "Display Pet XP/h, Next Level, and Max Level (100/200) card.",
                     config.showPetSection, () -> {
                         config.showPetSection = !config.showPetSection;
+                        config.save();
+                    });
+
+            y = drawToggleRow(g, mx, my, y, "Ghost Hitboxes",
+                    "Box around ghosts you can see: green, orange below 50%, red below 20% health.",
+                    config.ghostBoxes, () -> {
+                        config.ghostBoxes = !config.ghostBoxes;
                         config.save();
                     });
 

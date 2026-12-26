@@ -9,6 +9,8 @@ Ghost profit tracker for Hypixel SkyBlock (Fabric, Minecraft 26.3).
 - What the pet gains in value through XP
 - Forge Flipper: profit of all forge recipes, with the real forge time while Kinetic of the Gemstone
   Gauntlet is running
+- Forge shopping list: pick 1 to 7 slots, click a material to copy the amount and open the Bazaar
+- Boxes around ghosts in line of sight, colored by health
 
 ## Commands
 

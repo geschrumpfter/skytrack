@@ -6,6 +6,7 @@ import de.eldin.skytrack.data.GhostDrop;
 import de.eldin.skytrack.data.GhostSessionData;
 import de.eldin.skytrack.data.SkyblockData;
 import de.eldin.skytrack.forge.ForgeBook;
+import de.eldin.skytrack.forge.ForgeShopping;
 import de.eldin.skytrack.forge.ForgeSlots;
 import de.eldin.skytrack.market.SkyblockPriceService;
 import de.eldin.skytrack.util.FormatUtil;
@@ -74,6 +75,7 @@ public final class GhostTracker {
     private final KillCounter killCounter = new KillCounter();
     private final BuffTimers buffs;
     private final ForgeSlots forgeSlots = new ForgeSlots();
+    private final ForgeShopping forgeShopping = new ForgeShopping();
     private final SkyTrackConfig config;
     private final GhostSessionData data;
     private final SkyblockPriceService prices;
@@ -801,6 +803,10 @@ public final class GhostTracker {
     }
 
     // === Forge ===
+
+    public ForgeShopping getForgeShopping() {
+        return forgeShopping;
+    }
 
     public ForgeSlots getForgeSlots() {
         return forgeSlots;

@@ -23,7 +23,7 @@ import java.util.Map;
 
 /** Paints a list of draw commands with real anti-aliasing. Knows nothing about Minecraft. */
 final class Painter {
-    enum Op { FILL, ROUND, OUTLINE, ARC, GHOST, POTION, COOKIE, TEXT, CLIP, UNCLIP }
+    enum Op { FILL, ROUND, OUTLINE, ARC, GHOST, POTION, COOKIE, CHECK, TEXT, CLIP, UNCLIP }
 
     /** a..e: meaning depends on the operation; for TEXT: x, baseline, size, weight. */
     record Cmd(Op op, float a, float b, float c, float d, float e, int color, String text) {}
@@ -84,6 +84,14 @@ final class Painter {
                 case GHOST -> ghost(g, x, y, w, c.color);
                 case POTION -> potion(g, x, y, w, c.color);
                 case COOKIE -> cookie(g, x, y, w, c.color);
+                case CHECK -> {
+                    Path2D.Float tick = new Path2D.Float();
+                    tick.moveTo(x + w * 0.15f, y + w * 0.55f);
+                    tick.lineTo(x + w * 0.40f, y + w * 0.80f);
+                    tick.lineTo(x + w * 0.85f, y + w * 0.25f);
+                    g.setStroke(new BasicStroke(w * 0.17f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g.draw(tick);
+                }
                 case TEXT -> {
                     g.setFont(pick(c.text, (int) c.d).deriveFont(w));
                     g.drawString(c.text, x, y);

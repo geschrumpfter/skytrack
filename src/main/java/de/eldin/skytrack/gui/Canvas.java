@@ -111,6 +111,10 @@ public final class Canvas {
         add(Painter.Op.POTION, x, y, size, 0, 0, color, null);
     }
 
+    public void check(float x, float y, float size, int color) {
+        add(Painter.Op.CHECK, x, y, size, 0, 0, color, null);
+    }
+
     public void cookie(float x, float y, float size, int color) {
         add(Painter.Op.COOKIE, x, y, size, 0, 0, color, null);
     }

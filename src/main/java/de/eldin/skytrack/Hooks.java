@@ -3,6 +3,8 @@ package de.eldin.skytrack;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import de.eldin.skytrack.data.GhostSessionData;
 import de.eldin.skytrack.gui.Canvas;
+import de.eldin.skytrack.gui.GhostBoxes;
+import de.eldin.skytrack.gui.SkyTrackConfigScreen;
 import de.eldin.skytrack.gui.GlassBlur;
 import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.update.Updater;
@@ -29,6 +31,7 @@ final class Hooks {
         ClientReceiveMessageEvents.ALLOW_GAME.addPhaseOrdering(early, Event.DEFAULT_PHASE);
         ClientReceiveMessageEvents.ALLOW_GAME.register(early, (message, overlay) -> {
             try {
+                if (!overlay) SkyTrackClient.getTracker().getForgeShopping().chat(message.getString());
                 SkyTrackClient.getTracker().onGameMessage(message, overlay);
             } catch (Exception | LinkageError e) {
                 SkyTrackClient.LOGGER.warn("SkyTrack message handling failed", e);
@@ -37,6 +40,7 @@ final class Hooks {
         });
 
         GlassBlur.init(SkyTrackClient.getConfig());
+        LevelRenderEvents.COLLECT_SUBMITS.register(GhostBoxes::render);
         LevelRenderEvents.END_MAIN.register(context -> GlassBlur.copyWorld());
 
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
@@ -51,6 +55,10 @@ final class Hooks {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (SkyTrackClient.getTracker().getForgeShopping().tick(client, System.currentTimeMillis())) {
+                client.gui.setScreen(SkyTrackConfigScreen.forge(SkyTrackClient.getTracker(), SkyTrackClient.getHudOverlay()));
+            }
+            GhostBoxes.tick(client);
             if (client.player == null) return;
             String ready = Updater.pollNotice();
             if (ready == null) return;

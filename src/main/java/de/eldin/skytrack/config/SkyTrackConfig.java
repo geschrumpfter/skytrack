@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import de.eldin.skytrack.forge.ForgeBook;
 import de.eldin.skytrack.forge.ForgeCategory;
+import de.eldin.skytrack.forge.ForgeShopping;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +43,7 @@ public final class SkyTrackConfig {
     public boolean showPetSection = true;
     public boolean showInventoryControls = true;
     public boolean compactHeroNumber = false;
+    public boolean ghostBoxes = true;
 
     // God Potion and Booster Cookie
     public boolean showBuffTimers = true;
@@ -59,6 +61,7 @@ public final class SkyTrackConfig {
     public double forgeMaxCost = 0.0; // 0 = no limit
     public boolean forgeOrders = false; // buy orders and sell offers instead of instant prices
     public int forgeVisitMinutes = 60;
+    public int forgeSlots = ForgeShopping.MAX_SLOTS; // slots to fill with the shopping list
     public double quickForgePercent = 0.0;
     public double kineticSeconds = 0.0; // read from the Gemstone Gauntlet
 
@@ -136,6 +139,7 @@ public final class SkyTrackConfig {
         if (forgeHidden == null) forgeHidden = EnumSet.noneOf(ForgeCategory.class);
         forgeHidden.remove(null);
         if (forgeSort == null) forgeSort = ForgeBook.Sort.PER_HOUR;
+        forgeSlots = Math.max(1, Math.min(ForgeShopping.MAX_SLOTS, forgeSlots));
         forgeVisitMinutes = Math.max(5, Math.min(1440, forgeVisitMinutes));
         quickForgePercent = Math.max(0.0, Math.min(30.0, quickForgePercent));
         if (hudPlaces == null) hudPlaces = new HashMap<>();

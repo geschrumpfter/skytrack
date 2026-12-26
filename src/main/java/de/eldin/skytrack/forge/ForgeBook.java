@@ -91,7 +91,7 @@ public final class ForgeBook {
         return false;
     }
 
-    static Flip value(Recipe r, SkyblockPriceService prices, SkyTrackConfig config, double speed) {
+    public static Flip value(Recipe r, SkyblockPriceService prices, SkyTrackConfig config, double speed) {
         double sells = prices.sellPrice(r.id, config.forgeOrders) * r.count;
         if (sells <= 0.0) return null;
         double cost = 0.0;
