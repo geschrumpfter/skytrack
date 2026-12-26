@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import de.eldin.skytrack.forge.ForgeBook;
 import de.eldin.skytrack.forge.ForgeCategory;
 import de.eldin.skytrack.forge.ForgeShopping;
+import de.eldin.skytrack.hit.HitConfig;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +45,8 @@ public final class SkyTrackConfig {
     public boolean showInventoryControls = true;
     public boolean compactHeroNumber = false;
     public boolean ghostBoxes = true;
+
+    public HitConfig hit = new HitConfig();
 
     // God Potion and Booster Cookie
     public boolean showBuffTimers = true;
@@ -136,6 +139,8 @@ public final class SkyTrackConfig {
         if (maximumItems > 20) maximumItems = 20;
         if (maxMagicFindGhosts < 100) maxMagicFindGhosts = 100;
         if (maxMagicFindGhosts > 1000) maxMagicFindGhosts = 1000;
+        if (hit == null) hit = new HitConfig();
+        hit.sanitize();
         if (forgeHidden == null) forgeHidden = EnumSet.noneOf(ForgeCategory.class);
         forgeHidden.remove(null);
         if (forgeSort == null) forgeSort = ForgeBook.Sort.PER_HOUR;

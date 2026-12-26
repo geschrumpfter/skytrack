@@ -11,6 +11,7 @@ Ghost profit tracker for Hypixel SkyBlock (Fabric, Minecraft 26.3).
   Gauntlet is running
 - Forge shopping list: pick 1 to 7 slots, click a material to copy the amount and open the Bazaar
 - Boxes around ghosts in line of sight, colored by health
+- Hit feedback: marks and sounds at the crosshair for hits, crits, abilities and kills, with kill streak and own .wav files
 
 ## Commands
 

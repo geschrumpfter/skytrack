@@ -7,6 +7,11 @@ import de.eldin.skytrack.config.SkyTrackConfig;
 import de.eldin.skytrack.config.SummaryLineType;
 import de.eldin.skytrack.data.GhostDrop;
 import de.eldin.skytrack.data.GhostSessionData;
+import de.eldin.skytrack.hit.HitConfig;
+import de.eldin.skytrack.hit.HitFeedback;
+import de.eldin.skytrack.hit.HitMarker;
+import de.eldin.skytrack.hit.HitSound;
+import de.eldin.skytrack.hit.HitSounds;
 import de.eldin.skytrack.market.SkyblockPriceService;
 import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.util.FormatUtil;
@@ -39,6 +44,11 @@ public final class SkyTrackConfigScreen extends Screen {
     private boolean settingsExpanded = true;
     private boolean detailsExpanded = true;
     private double scrollY = 0.0;
+
+    private static final int PREVIEW_W = 132, PREVIEW_H = 88;
+    private final HitMarker preview = new HitMarker();
+    private int openColor = -1;
+    private long confirmHitResetUntilMs = 0L;
 
     private static final int WINDOW_W = 622, WINDOW_H = 364;
     private static final float SCREEN_SHARE_W = 0.74f, SCREEN_SHARE_H = 0.82f;
@@ -90,6 +100,7 @@ public final class SkyTrackConfigScreen extends Screen {
     public enum Category {
         GHOSTS("Ghosts", "Profit Trackers", Items.CREEPER_HEAD),
         FORGE("Forge Flipper", "Profit Trackers", Items.LAVA_BUCKET),
+        HIT_FEEDBACK("Hit Feedback", "General", Items.ARROW),
         HUD_LAYOUT("HUD Layout", "General", Items.COMPASS),
         COMBAT_PETS("Combat & Pets", "General", Items.DIAMOND_SWORD),
         API_PRICES("API & Prices", "General", Items.GOLD_INGOT);
@@ -230,6 +241,7 @@ public final class SkyTrackConfigScreen extends Screen {
         int endY = switch (activeCategory) {
             case GHOSTS -> drawGhostsPanel(g, cx, cy, startY);
             case FORGE -> forge.draw(g, zones, cx, cy, contentX, startY, contentW, contentY, contentY + contentH);
+            case HIT_FEEDBACK -> drawHitPanel(g, cx, cy, startY);
             case HUD_LAYOUT -> drawHudLayoutPanel(g, cx, cy, startY);
             case COMBAT_PETS -> drawCombatPetsPanel(g, cx, cy, startY);
             case API_PRICES -> drawApiPricesPanel(g, cx, cy, startY);
@@ -260,6 +272,8 @@ public final class SkyTrackConfigScreen extends Screen {
         modalInput.visible = false;
         searchInput.visible = false;
         super.extractRenderState(graphics, guiMouseX, guiMouseY, delta);
+
+        if (activeCategory == Category.HIT_FEEDBACK && !covered) drawHitPreview(graphics);
 
         if (activeDropdown != null) {
             Dropdown d = activeDropdown;
@@ -364,6 +378,7 @@ public final class SkyTrackConfigScreen extends Screen {
         String title = switch (activeCategory) {
             case GHOSTS -> "Ghost Profit Tracker";
             case FORGE -> "Forge Flipper";
+            case HIT_FEEDBACK -> "Hit Feedback";
             case HUD_LAYOUT -> "HUD Layout & Appearance";
             case COMBAT_PETS -> "Combat, Magic Find & Pets";
             case API_PRICES -> "Live API & Drop Prices";
@@ -371,6 +386,7 @@ public final class SkyTrackConfigScreen extends Screen {
         String sub = switch (activeCategory) {
             case GHOSTS -> "Configure profit tracking, pricing, summary lines, and display details for The Mist.";
             case FORGE -> "Click an item for its shopping list, or a group to hide it.";
+            case HIT_FEEDBACK -> "Marks and sounds at your crosshair when you hit, crit or kill.";
             case HUD_LAYOUT -> "Size, position and look of the Profit HUD.";
             case COMBAT_PETS -> "Configure Max Magic Find target for Ghosts and Dragon pet level caps.";
             case API_PRICES -> "Live Bazaar Instant Sell, Sell Offer, and official Hypixel NPC prices.";
@@ -809,6 +825,153 @@ public final class SkyTrackConfigScreen extends Screen {
         return y + 74;
     }
 
+    // === Hit feedback ===
+    private int previewX, previewY;
+
+    private int drawHitPanel(Canvas g, int mx, int my, int y) {
+        HitConfig hit = config.hit;
+
+        RenderUtil.drawCard(g, contentX, y, contentW, 104, 6, RenderUtil.COL_CARD, RenderUtil.COL_BORDER);
+        previewX = contentX + 8;
+        previewY = y + 8;
+        g.round(previewX, previewY, PREVIEW_W, PREVIEW_H, 7, 0xFF3A4247);
+        RenderUtil.drawText(g, "Test", contentX + PREVIEW_W + 22, y + 12, RenderUtil.COL_TEXT);
+        String[][] tests = {{"Melee", "White X at every hit"}, {"Crit", "Gold X with a ring"},
+                {"Ability", "White X with the damage"}, {"Kill", "Red X, blood and streak"}};
+        for (int i = 0; i < tests.length; i++) {
+            int kind = i, by = y + 26 + i * 18, bx = contentX + PREVIEW_W + 22;
+            boolean hov = RenderUtil.inside(mx, my, bx, by, 52, 15);
+            RenderUtil.drawCard(g, bx, by, 52, 15, 4, hov ? RenderUtil.COL_ACCENT : RenderUtil.COL_CONTROL,
+                    hov ? RenderUtil.COL_ACCENT_BRIGHT : RenderUtil.COL_BORDER);
+            RenderUtil.drawText(g, tests[i][0], bx + (52 - font.width(tests[i][0])) / 2, by + 4, hov ? 0xFF111618 : RenderUtil.COL_TEXT);
+            RenderUtil.drawScaledText(g, font, tests[i][1], bx + 60, by + 4, 0.75f, RenderUtil.COL_TEXT_MUTED, false);
+            zones.add(new Zone(bx, by, 52, 15, () -> {
+                double now = HitMarker.now();
+                if (kind == 3) HitFeedback.kill(preview, hit, now);
+                else HitFeedback.hit(preview, hit, kind == 1, now);
+            }));
+        }
+        y += 108;
+
+        y = drawToggleRow(g, mx, my, y, "Enabled", "Turn all hit feedback on or off.", hit.enabled,
+                () -> hitChanged(() -> hit.enabled = !hit.enabled));
+        y = drawToggleRow(g, mx, my, y, "Melee Swings", "At once when your click hits a mob.", hit.meleeSwings,
+                () -> hitChanged(() -> hit.meleeSwings = !hit.meleeSwings));
+        y = drawToggleRow(g, mx, my, y, "Damage Numbers", "When your damage appears: abilities, arrows and crits.", hit.damageNumbers,
+                () -> hitChanged(() -> hit.damageNumbers = !hit.damageNumbers));
+        y = drawToggleRow(g, mx, my, y, "Hitmarker", "Show the X, and the ring for crits.", hit.hitmarker,
+                () -> hitChanged(() -> hit.hitmarker = !hit.hitmarker));
+        y = drawToggleRow(g, mx, my, y, "Kill Marker", "Show the red X with blood.", hit.killMarker,
+                () -> hitChanged(() -> hit.killMarker = !hit.killMarker));
+        y = drawToggleRow(g, mx, my, y, "Kill Streak", "Show x2, x3 ... for kills within 3 seconds.", hit.killStreak,
+                () -> hitChanged(() -> hit.killStreak = !hit.killStreak));
+        y = drawToggleRow(g, mx, my, y, "Sounds", "Play a sound for hits and kills.", hit.sounds,
+                () -> hitChanged(() -> hit.sounds = !hit.sounds));
+
+        y = drawDropdownRow(g, mx, my, y, "Hit Sound", "Played for every hit.", hit.hitSound.label, HitSound.labels(), picked -> {
+            hitChanged(() -> hit.hitSound = HitSound.byLabel(picked));
+            if (hit.hitSound == HitSound.CUSTOM && hit.hitWav.isEmpty()) browse(false);
+        });
+        if (hit.hitSound == HitSound.CUSTOM) y = drawFileRow(g, mx, my, y, "Hit .wav", hit.hitWav, () -> browse(false));
+        y = drawDropdownRow(g, mx, my, y, "Kill Sound", "Played for every kill.", hit.killSound.label, HitSound.labels(), picked -> {
+            hitChanged(() -> hit.killSound = HitSound.byLabel(picked));
+            if (hit.killSound == HitSound.CUSTOM && hit.killWav.isEmpty()) browse(true);
+        });
+        if (hit.killSound == HitSound.CUSTOM) y = drawFileRow(g, mx, my, y, "Kill .wav", hit.killWav, () -> browse(true));
+
+        y = drawSliderRow(g, mx, my, y, "Volume", "Loudness of both sounds.", hit.volume, 0, 100, hit.volume + "%",
+                val -> hitChanged(() -> hit.volume = (int) Math.round(val)),
+                () -> openNumericModal("Volume", "Percent (0 - 100)", Integer.toString(hit.volume),
+                        val -> hitChanged(() -> hit.volume = (int) Math.round(val))));
+        y = drawSliderRow(g, mx, my, y, "Marker Size", "3 is the normal size.", hit.markerSize, 1, 10, Integer.toString(hit.markerSize),
+                val -> hitChanged(() -> hit.markerSize = (int) Math.round(val)),
+                () -> openNumericModal("Marker Size", "Size (1 - 10)", Integer.toString(hit.markerSize),
+                        val -> hitChanged(() -> hit.markerSize = (int) Math.round(val))));
+
+        y = drawColorRows(g, mx, my, y, "Hit Color", 0, hit.hitColor, rgb -> hitChanged(() -> hit.hitColor = rgb));
+        y = drawColorRows(g, mx, my, y, "Crit Color", 1, hit.critColor, rgb -> hitChanged(() -> hit.critColor = rgb));
+
+        boolean confirming = System.currentTimeMillis() < confirmHitResetUntilMs;
+        boolean hov = RenderUtil.inside(mx, my, contentX, y, contentW, 22);
+        String label = confirming ? "Confirm Reset?" : "Reset to Defaults";
+        RenderUtil.drawCard(g, contentX, y, contentW, 22, 5, hov ? RenderUtil.COL_RED_BG : RenderUtil.COL_CARD,
+                confirming || hov ? RenderUtil.COL_RED : RenderUtil.COL_BORDER);
+        RenderUtil.drawText(g, label, contentX + (contentW - font.width(label)) / 2, y + 7, RenderUtil.COL_RED);
+        zones.add(new Zone(contentX, y, contentW, 22, () -> {
+            long now = System.currentTimeMillis();
+            confirmHitResetUntilMs = now < confirmHitResetUntilMs ? 0L : now + 3000L;
+            if (confirmHitResetUntilMs == 0L) hitChanged(() -> config.hit = new HitConfig());
+        }));
+        return y + 30;
+    }
+
+    private void hitChanged(Runnable change) {
+        change.run();
+        config.hit.sanitize();
+        config.save();
+    }
+
+    private void browse(boolean kill) {
+        HitSounds.browse(file -> hitChanged(() -> {
+            if (kill) config.hit.killWav = file;
+            else config.hit.hitWav = file;
+        }));
+    }
+
+    /** The marks move every frame, so they are drawn directly and not into the picture of the window. */
+    private void drawHitPreview(GuiGraphicsExtractor graphics) {
+        int top = Math.max(previewY, contentY), bottom = Math.min(previewY + PREVIEW_H, contentY + contentH);
+        if (bottom <= top) return;
+        graphics.enableScissor(Math.round(previewX * zoom), Math.round(top * zoom),
+                Math.round((previewX + PREVIEW_W) * zoom), Math.round(bottom * zoom));
+        float x = (previewX + PREVIEW_W / 2f) * zoom, y = (previewY + PREVIEW_H / 2f + 4) * zoom;
+        HitMarker.crosshair(graphics, x, y, 0.72f * zoom);
+        preview.draw(graphics, config.hit, x, y, 0.72f * zoom, HitMarker.now());
+        graphics.disableScissor();
+    }
+
+    private int drawFileRow(Canvas g, int mx, int my, int y, String title, String file, Runnable onBrowse) {
+        int h = 34, bw = 64, bx = contentX + contentW - bw - 12, by = y + 8;
+        RenderUtil.drawCard(g, contentX, y, contentW, h, 6, RenderUtil.COL_CARD, RenderUtil.COL_BORDER);
+        RenderUtil.drawText(g, title, contentX + 12, y + 8, RenderUtil.COL_TEXT);
+        RenderUtil.drawScaledText(g, font, RenderUtil.trim(font, HitSounds.name(file), (int) ((contentW - 110) / 0.8f)),
+                contentX + 12, y + 20, 0.75f, file.isEmpty() ? RenderUtil.COL_AMBER : RenderUtil.COL_TEXT_MUTED, false);
+        boolean hov = RenderUtil.inside(mx, my, bx, by, bw, 18);
+        RenderUtil.drawCard(g, bx, by, bw, 18, 4, hov ? RenderUtil.COL_ACCENT : RenderUtil.COL_CONTROL,
+                hov ? RenderUtil.COL_ACCENT_BRIGHT : RenderUtil.COL_BORDER);
+        RenderUtil.drawText(g, "Browse", bx + (bw - font.width("Browse")) / 2, by + 5, hov ? 0xFF111618 : RenderUtil.COL_TEXT);
+        zones.add(new Zone(bx, by, bw, 18, onBrowse));
+        return y + h + 4;
+    }
+
+    private int drawColorRows(Canvas g, int mx, int my, int y, String title, int index, int rgb, Consumer<Integer> setter) {
+        int h = 26;
+        boolean open = openColor == index, hov = RenderUtil.inside(mx, my, contentX, y, contentW, h);
+        RenderUtil.drawCard(g, contentX, y, contentW, h, 6, hov ? RenderUtil.COL_CARD_ALT : RenderUtil.COL_CARD, RenderUtil.COL_BORDER);
+        RenderUtil.drawText(g, title, contentX + 12, y + 9, RenderUtil.COL_TEXT);
+        String hex = String.format(Locale.ROOT, "#%06X", rgb);
+        int hx = contentX + contentW - 28 - font.width(hex);
+        RenderUtil.drawText(g, hex, hx, y + 9, RenderUtil.COL_TEXT_SOFT);
+        RenderUtil.drawCard(g, hx - 20, y + 6, 14, 14, 3, 0xFF000000 | rgb, RenderUtil.COL_BORDER);
+        RenderUtil.drawText(g, open ? "▾" : "▸", contentX + contentW - 18, y + 9, RenderUtil.COL_ACCENT_BRIGHT);
+        zones.add(new Zone(contentX, y, contentW, h, () -> openColor = open ? -1 : index));
+        y += h + 4;
+        if (!open) return y;
+        String[] names = {"Red", "Green", "Blue"};
+        for (int i = 0; i < 3; i++) {
+            int shift = 16 - 8 * i, value = rgb >> shift & 0xFF;
+            Consumer<Double> set = val -> setter.accept(
+                    rgbNow(index) & ~(0xFF << shift) | (int) Math.max(0, Math.min(255, Math.round(val))) << shift);
+            y = drawSliderRow(g, mx, my, y, names[i], title, value, 0, 255, Integer.toString(value), set,
+                    () -> openNumericModal(title, "0 - 255", Integer.toString(value), set));
+        }
+        return y;
+    }
+
+    private int rgbNow(int index) {
+        return index == 0 ? config.hit.hitColor : config.hit.critColor;
+    }
+
     // === Category 4: API & Prices ===
     private int drawApiPricesPanel(Canvas g, int mx, int my, int y) {
         SkyblockPriceService ps = tracker.getPrices();
@@ -901,7 +1064,12 @@ public final class SkyTrackConfigScreen extends Screen {
         RenderUtil.drawText(g, current, dx + 8, dy + 6, RenderUtil.COL_TEXT);
         RenderUtil.drawText(g, "▾", dx + dw - 12, dy + 6, RenderUtil.COL_ACCENT_BRIGHT);
         zones.add(new Zone(dx, dy, dw, dh, () ->
-                activeDropdown = new Dropdown(dx, dy + dh + 2, dw, options, current, onPick)));
+{
+            // Upwards if there is no room below
+            int below = dy + dh + 2, listH = options.size() * 18 + 4;
+            int top = below + listH > winY + winH + 20 ? Math.max(winY, dy - 2 - listH) : below;
+            activeDropdown = new Dropdown(dx, top, dw, options, current, onPick);
+        }));
         return y + h + 4;
     }
 

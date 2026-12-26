@@ -6,6 +6,7 @@ import de.eldin.skytrack.gui.Canvas;
 import de.eldin.skytrack.gui.GhostBoxes;
 import de.eldin.skytrack.gui.SkyTrackConfigScreen;
 import de.eldin.skytrack.gui.GlassBlur;
+import de.eldin.skytrack.hit.HitFeedback;
 import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.update.Updater;
 import de.eldin.skytrack.util.FormatUtil;
@@ -18,11 +19,17 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.event.Event;
+import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionResult;
 
 final class Hooks {
     static void register() {
@@ -79,10 +86,31 @@ final class Hooks {
             }
         });
 
+        try {
+            hitFeedback();
+        } catch (RuntimeException | LinkageError e) {
+            SkyTrackClient.LOGGER.warn("SkyTrack hit feedback could not be started", e);
+        }
+
         // Loading fonts takes a moment; do it before the HUD is first shown
         Thread fonts = new Thread(Canvas::warmUp, "skytrack-fonts");
         fonts.setDaemon(true);
         fonts.start();
+    }
+
+    private static void hitFeedback() {
+        AttackEntityCallback.EVENT.register(HitFeedback::attack);
+        ClientPreAttackCallback.EVENT.register((client, player, clicks) -> {
+            if (clicks > 0) HitFeedback.clicked();
+            return false;
+        });
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            HitFeedback.clicked();
+            return InteractionResult.PASS;
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(HitFeedback::tick);
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("skytrack", "hit_feedback"),
+                (graphics, delta) -> HitFeedback.render(graphics));
     }
 
     /** /skytrack goal 500m, /skytrack goal off, /skytrack goal */
