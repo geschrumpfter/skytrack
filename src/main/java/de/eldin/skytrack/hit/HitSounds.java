@@ -33,6 +33,8 @@ public final class HitSounds {
     private static final Logger LOGGER = LoggerFactory.getLogger("skytrack");
     private static final long MAX_FILE = 10L << 20;
     private static final int MAX_CLIPS = 8;
+    /** Half tones above the first kill. */
+    private static final int[] MELODY = {0, 2, 4, 7, 9, 7, 4, 2};
 
     private record Wav(AudioFormat format, byte[] data) {}
 
@@ -44,17 +46,13 @@ public final class HitSounds {
     private static final Map<String, Wav> wavs = new HashMap<>(); // only used by the worker
     private static final AtomicInteger playing = new AtomicInteger();
     private static final AtomicBoolean picking = new AtomicBoolean();
-    private static double lastHit = -1e9;
     private static boolean broken;
     private static Method play;
 
     private HitSounds() {}
 
-    static void play(HitConfig config, boolean kill) {
-        double now = HitMarker.now();
-        // The number of a swing often comes right after the swing itself
-        if (!kill && now - lastHit < 60) return;
-        if (!kill) lastHit = now;
+    static void play(HitConfig config, HitSound.Kind kind, int streak) {
+        boolean kill = kind == HitSound.Kind.KILL;
         HitSound sound = kill ? config.killSound : config.hitSound;
         float volume = config.volume / 100f;
         if (volume <= 0f) return;
@@ -65,11 +63,15 @@ public final class HitSounds {
         }
         if (broken) return;
         try {
-            // Hits vary a little in pitch, like in the game
-            float pitch = kill ? 1f : 0.94f + ThreadLocalRandom.current().nextFloat() * 0.14f;
+            float pitch = switch (kind) {
+                // A streak plays a melody
+                case KILL -> (float) Math.pow(2, MELODY[(Math.max(1, streak) - 1) % MELODY.length] / 12.0);
+                case ABILITY -> 0.84f + ThreadLocalRandom.current().nextFloat() * 0.05f;
+                default -> 0.97f + ThreadLocalRandom.current().nextFloat() * 0.06f;
+            };
             var manager = Minecraft.getInstance().getSoundManager();
             var instance = SimpleSoundInstance.forUI(SoundEvent.createVariableRangeEvent(
-                    Identifier.fromNamespaceAndPath("minecraft", sound.id(kill))), pitch, volume);
+                    Identifier.fromNamespaceAndPath(sound.namespace(), sound.path(kind))), pitch, volume);
             if (play == null) {
                 for (Method m : manager.getClass().getMethods()) {
                     if (m.getName().equals("play") && m.getParameterCount() == 1) play = m;

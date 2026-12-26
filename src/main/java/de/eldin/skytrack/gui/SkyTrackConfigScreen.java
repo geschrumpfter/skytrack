@@ -848,7 +848,7 @@ public final class SkyTrackConfigScreen extends Screen {
             zones.add(new Zone(bx, by, 52, 15, () -> {
                 double now = HitMarker.now();
                 if (kind == 3) HitFeedback.kill(preview, hit, now);
-                else HitFeedback.hit(preview, hit, kind == 1, now);
+                else HitFeedback.hit(preview, hit, kind == 1 ? HitSound.Kind.CRIT : kind == 2 ? HitSound.Kind.ABILITY : HitSound.Kind.HIT, now);
             }));
         }
         y += 108;
@@ -868,14 +868,16 @@ public final class SkyTrackConfigScreen extends Screen {
         y = drawToggleRow(g, mx, my, y, "Sounds", "Play a sound for hits and kills.", hit.sounds,
                 () -> hitChanged(() -> hit.sounds = !hit.sounds));
 
-        y = drawDropdownRow(g, mx, my, y, "Hit Sound", "Played for every hit.", hit.hitSound.label, HitSound.labels(), picked -> {
+        y = drawDropdownRow(g, mx, my, y, "Hit Sound", "Hits, crits and abilities each sound different.", hit.hitSound.label, HitSound.labels(), picked -> {
             hitChanged(() -> hit.hitSound = HitSound.byLabel(picked));
             if (hit.hitSound == HitSound.CUSTOM && hit.hitWav.isEmpty()) browse(false);
+            else HitFeedback.hit(new HitMarker(), hit, HitSound.Kind.CRIT, HitMarker.now());
         });
         if (hit.hitSound == HitSound.CUSTOM) y = drawFileRow(g, mx, my, y, "Hit .wav", hit.hitWav, () -> browse(false));
-        y = drawDropdownRow(g, mx, my, y, "Kill Sound", "Played for every kill.", hit.killSound.label, HitSound.labels(), picked -> {
+        y = drawDropdownRow(g, mx, my, y, "Kill Sound", "A streak plays a melody.", hit.killSound.label, HitSound.labels(), picked -> {
             hitChanged(() -> hit.killSound = HitSound.byLabel(picked));
             if (hit.killSound == HitSound.CUSTOM && hit.killWav.isEmpty()) browse(true);
+            else HitFeedback.kill(new HitMarker(), hit, HitMarker.now());
         });
         if (hit.killSound == HitSound.CUSTOM) y = drawFileRow(g, mx, my, y, "Kill .wav", hit.killWav, () -> browse(true));
 
@@ -883,10 +885,15 @@ public final class SkyTrackConfigScreen extends Screen {
                 val -> hitChanged(() -> hit.volume = (int) Math.round(val)),
                 () -> openNumericModal("Volume", "Percent (0 - 100)", Integer.toString(hit.volume),
                         val -> hitChanged(() -> hit.volume = (int) Math.round(val))));
-        y = drawSliderRow(g, mx, my, y, "Marker Size", "3 is the normal size.", hit.markerSize, 1, 10, Integer.toString(hit.markerSize),
+        y = drawSliderRow(g, mx, my, y, "Marker Size", "The test above shows the real size.", hit.markerSize, 1, 10, Integer.toString(hit.markerSize),
                 val -> hitChanged(() -> hit.markerSize = (int) Math.round(val)),
                 () -> openNumericModal("Marker Size", "Size (1 - 10)", Integer.toString(hit.markerSize),
                         val -> hitChanged(() -> hit.markerSize = (int) Math.round(val))));
+
+        y = drawSliderRow(g, mx, my, y, "Cooldown", "Shortest time between two marks. Higher is calmer.", hit.cooldownMs, 0, 1000, hit.cooldownMs + "ms",
+                val -> hitChanged(() -> hit.cooldownMs = (int) Math.round(val / 10) * 10),
+                () -> openNumericModal("Cooldown", "Milliseconds (0 - 1000)", Integer.toString(hit.cooldownMs),
+                        val -> hitChanged(() -> hit.cooldownMs = (int) Math.round(val))));
 
         y = drawColorRows(g, mx, my, y, "Hit Color", 0, hit.hitColor, rgb -> hitChanged(() -> hit.hitColor = rgb));
         y = drawColorRows(g, mx, my, y, "Crit Color", 1, hit.critColor, rgb -> hitChanged(() -> hit.critColor = rgb));
@@ -925,8 +932,8 @@ public final class SkyTrackConfigScreen extends Screen {
         graphics.enableScissor(Math.round(previewX * zoom), Math.round(top * zoom),
                 Math.round((previewX + PREVIEW_W) * zoom), Math.round(bottom * zoom));
         float x = (previewX + PREVIEW_W / 2f) * zoom, y = (previewY + PREVIEW_H / 2f + 4) * zoom;
-        HitMarker.crosshair(graphics, x, y, 0.72f * zoom);
-        preview.draw(graphics, config.hit, x, y, 0.72f * zoom, HitMarker.now());
+        HitMarker.crosshair(graphics, x, y);
+        preview.draw(graphics, config.hit, x, y, HitMarker.unit(this.height), HitMarker.now());
         graphics.disableScissor();
     }
 

@@ -40,7 +40,7 @@ public final class HitFeedback {
     private static final Set<Integer> counted = new HashSet<>();
     private static final Set<Integer> dead = new HashSet<>();
     private static Object world;
-    private static double actionAt = -1e9;
+    private static double actionAt = -1e9, meleeAt = -1e9;
     private static boolean broken;
 
     private HitFeedback() {}
@@ -57,7 +57,8 @@ public final class HitFeedback {
                 double now = HitMarker.now();
                 actionAt = now;
                 targets.put(target.getId(), new Target(target, now));
-                if (config().meleeSwings) hit(MARKER, config(), false, now);
+                meleeAt = now;
+                if (config().meleeSwings) hit(MARKER, config(), HitSound.Kind.HIT, now);
             }
         } catch (RuntimeException | LinkageError e) {
             off(e);
@@ -125,7 +126,11 @@ public final class HitFeedback {
             }
             if (nearest != null) targets.put(nearest.getId(), new Target(nearest, now));
         }
-        if (config().damageNumbers) hit(MARKER, config(), crit, now);
+        if (config().damageNumbers) {
+            // Without a swing just before, the damage comes from an ability or an arrow
+            boolean melee = now - meleeAt < 500;
+            hit(MARKER, config(), crit ? HitSound.Kind.CRIT : melee ? HitSound.Kind.HIT : HitSound.Kind.ABILITY, now);
+        }
     }
 
     private static void kills(Minecraft client, double now) {
@@ -148,14 +153,12 @@ public final class HitFeedback {
         return Math.sqrt(x * x + y * y + z * z);
     }
 
-    public static void hit(HitMarker marker, HitConfig config, boolean crit, double now) {
-        marker.hit(crit, now);
-        if (config.sounds) HitSounds.play(config, false);
+    public static void hit(HitMarker marker, HitConfig config, HitSound.Kind kind, double now) {
+        if (marker.hit(kind == HitSound.Kind.CRIT, now, config.cooldownMs) && config.sounds) HitSounds.play(config, kind, 0);
     }
 
     public static void kill(HitMarker marker, HitConfig config, double now) {
-        marker.kill(now);
-        if (config.sounds) HitSounds.play(config, true);
+        if (marker.kill(now, config.cooldownMs) && config.sounds) HitSounds.play(config, HitSound.Kind.KILL, marker.streak());
     }
 
     public static void render(GuiGraphicsExtractor g) {
@@ -163,7 +166,7 @@ public final class HitFeedback {
         try {
             var window = Minecraft.getInstance().getWindow();
             float w = window.getGuiScaledWidth(), h = window.getGuiScaledHeight();
-            MARKER.draw(g, config(), w / 2f, h / 2f, h / 360f, HitMarker.now());
+            MARKER.draw(g, config(), w / 2f, h / 2f, HitMarker.unit(h), HitMarker.now());
         } catch (RuntimeException | LinkageError e) {
             off(e);
         }

@@ -1,0 +1,194 @@
+{
+  "hit.pulse.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/pulse_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/pulse_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/pulse_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.pulse.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/pulse_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.pulse.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/pulse_kill",
+        "preload": true
+      }
+    ]
+  },
+  "hit.crystal.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/crystal_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/crystal_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/crystal_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.crystal.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/crystal_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.crystal.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/crystal_kill",
+        "preload": true
+      }
+    ]
+  },
+  "hit.retro.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/retro_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/retro_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/retro_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.retro.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/retro_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.retro.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/retro_kill",
+        "preload": true
+      }
+    ]
+  },
+  "hit.punch.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/punch_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/punch_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/punch_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.punch.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/punch_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.punch.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/punch_kill",
+        "preload": true
+      }
+    ]
+  },
+  "hit.laser.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/laser_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/laser_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/laser_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.laser.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/laser_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.laser.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/laser_kill",
+        "preload": true
+      }
+    ]
+  },
+  "hit.bubble.hit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/bubble_hit0",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/bubble_hit1",
+        "preload": true
+      },
+      {
+        "name": "skytrack:hit/bubble_hit2",
+        "preload": true
+      }
+    ]
+  },
+  "hit.bubble.crit": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/bubble_crit",
+        "preload": true
+      }
+    ]
+  },
+  "hit.bubble.kill": {
+    "sounds": [
+      {
+        "name": "skytrack:hit/bubble_kill",
+        "preload": true
+      }
+    ]
+  }
+}

@@ -12,7 +12,10 @@ import java.util.Random;
  * with blood for a kill. Lengths are in units of 1/360 of the screen height.
  */
 public final class HitMarker {
-    static final double HIT_MS = 220, CRIT_MS = 250, KILL_MS = 750, STREAK_MS = 1200;
+    static final double HIT_MS = 220, CRIT_MS = 250, KILL_MS = 600, STREAK_MS = 1200;
+    /** While a new red X is up, white ones stay away. */
+    private static final double KILL_FIRST_MS = 350;
+    private static final float NORMAL_SIZE = 0.55f;
     /** A kill within this time counts for the streak. */
     static final double STREAK_WINDOW_MS = 3000;
     private static final int KILL_RED = 0x960F1E, BLOOD = 0xFF1428, SHADOW = 0x140508;
@@ -23,7 +26,7 @@ public final class HitMarker {
 
     private final Random random = new Random();
     private final List<Drop> blood = new ArrayList<>();
-    private double hitAt = -1e9, killAt = -1e9;
+    private double hitAt = -1e9, killAt = -1e9, killShownAt = -1e9;
     private boolean crit;
     private int streak;
 
@@ -31,19 +34,31 @@ public final class HitMarker {
         return System.nanoTime() / 1e6;
     }
 
-    public void hit(boolean crit, double now) {
-        this.crit = crit;
-        hitAt = now;
+    /** Length of one unit in GUI pixels, the same in the game and in the settings. */
+    public static float unit(float guiHeight) {
+        return guiHeight / 360f * NORMAL_SIZE;
     }
 
-    public void kill(double now) {
+    /** False if the last mark is too fresh. A crit may still replace a normal hit. */
+    public boolean hit(boolean crit, double now, double cooldown) {
+        if (now - hitAt < cooldown && (this.crit || !crit)) return false;
+        this.crit = crit;
+        hitAt = now;
+        return true;
+    }
+
+    /** Every kill counts for the streak, but the red X starts again only after the cooldown. */
+    public boolean kill(double now, double cooldown) {
         streak = now - killAt <= STREAK_WINDOW_MS ? streak + 1 : 1;
         killAt = now;
+        if (now - killShownAt < cooldown) return false;
+        killShownAt = now;
         blood.clear();
         for (int i = 0; i < 18; i++) {
             double angle = random.nextDouble() * Math.PI * 2, speed = 12 + random.nextDouble() * 95;
             blood.add(new Drop((float) (Math.cos(angle) * speed), (float) (Math.sin(angle) * speed), 1f + random.nextFloat() * 1.6f));
         }
+        return true;
     }
 
     public int streak() {
@@ -54,7 +69,8 @@ public final class HitMarker {
     public void draw(GuiGraphicsExtractor g, HitConfig config, float x, float y, float unit, double now) {
         float u = unit * config.markerSize / 3f;
         double killAge = now - killAt, hitAge = now - hitAt;
-        if (config.killMarker && killAge < KILL_MS) drawKill(g, x, y, u, (float) killAge);
+        double shownAge = now - killShownAt;
+        if (config.killMarker && shownAge < KILL_MS) drawKill(g, x, y, u, (float) shownAge);
         if (config.hitmarker && hitAge < (crit ? CRIT_MS : HIT_MS)) drawHit(g, config, x, y, u, (float) hitAge);
         if (config.killMarker && config.killStreak && streak > 1 && killAge < STREAK_MS) {
             float t = (float) (killAge / STREAK_MS);
@@ -64,7 +80,7 @@ public final class HitMarker {
             pose.pushMatrix();
             pose.translate(x, y - 55f * u);
             // Pops in a bit larger
-            float size = u * 1.25f * (1f + 0.35f * Math.max(0f, 1f - (float) killAge / 120f));
+            float size = u * 1.25f * (1f + 0.35f * Math.max(0f, 1f - (float) shownAge / 120f));
             pose.scale(size, size);
             g.centeredText(Minecraft.getInstance().font, "x" + streak, 0, -4, color);
             pose.popMatrix();
@@ -72,9 +88,9 @@ public final class HitMarker {
     }
 
     /** Stands in for the crosshair in the settings. */
-    public static void crosshair(GuiGraphicsExtractor g, float x, float y, float unit) {
-        box(g, x, y, 0f, -4f * unit, 4f * unit, -0.6f * unit, 0.6f * unit, 0xCCFFFFFF);
-        box(g, x, y, 0f, -0.6f * unit, 0.6f * unit, -4f * unit, 4f * unit, 0xCCFFFFFF);
+    public static void crosshair(GuiGraphicsExtractor g, float x, float y) {
+        box(g, x, y, 0f, -4.5f, 4.5f, -0.5f, 0.5f, 0xCCFFFFFF);
+        box(g, x, y, 0f, -0.5f, 0.5f, -4.5f, 4.5f, 0xCCFFFFFF);
     }
 
     private void drawHit(GuiGraphicsExtractor g, HitConfig config, float x, float y, float u, float age) {
@@ -83,7 +99,7 @@ public final class HitMarker {
         float from = crit ? 7f + 4.5f * out : 5.5f + 10f * out;
         float length = crit ? 9f + 4f * out : 6f;
         // The red X of a kill takes the place of the X, only the ring stays
-        if (!config.killMarker || killAt < hitAt) cross(g, x, y, u, from, from + length, 1.5f, 0.55f, rgb, alpha);
+        if (!config.killMarker || hitAt - killShownAt > KILL_FIRST_MS || hitAt + age - killShownAt > KILL_MS) cross(g, x, y, u, from, from + length, 1.5f, 0.55f, rgb, alpha);
         if (!crit) return;
         float radius = (8f + 36f * out) * u;
         int color = color(rgb, alpha), parts = 56;
