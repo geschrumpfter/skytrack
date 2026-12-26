@@ -1,231 +1,304 @@
 package de.eldin.skytrack.market;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import de.eldin.skytrack.config.PriceSource;
 import de.eldin.skytrack.data.GhostDrop;
+import de.eldin.skytrack.data.SkyblockData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.DoubleSupplier;
+import java.util.zip.GZIPInputStream;
 
 /**
- * Lightweight, read-only public Hypixel API v2 pricing service for Ghost drops.
- * Fetches live Bazaar prices (Instant Sell & Sell Offer) and official NPC sell prices.
+ * Prices of all items: Bazaar and NPC from the public Hypixel API, auction house from EliteSkyblock.
+ * Everything is downloaded and read on one background thread; the game thread only looks up results.
  */
 public final class SkyblockPriceService {
     private static final Logger LOGGER = LoggerFactory.getLogger("skytrack");
     private static final String BAZAAR_URL = "https://api.hypixel.net/v2/skyblock/bazaar";
     private static final String ITEMS_URL = "https://api.hypixel.net/v2/resources/skyblock/items";
+    private static final String AUCTIONS_URL = "https://api.eliteskyblock.com/resources/auctions/neu?mode=smooth";
+    public static final int BAZAAR_SECONDS = 30;
+    /** The auction prices themselves are not renewed more often. */
+    private static final int AUCTIONS_SECONDS = 120;
+    private static final long AUCTIONS_WANTED_MS = 5 * 60_000L;
 
-    private final HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(8))
-            .build();
+    /** instantSell: what buyers pay right now; sellOffer: what sellers ask right now. */
+    public record BazaarPrice(double instantSell, double sellOffer) {}
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "skytrack-price-poller");
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "skytrack-prices");
         t.setDaemon(true);
         return t;
     });
 
-    private final AtomicBoolean refreshingBazaar = new AtomicBoolean(false);
-    private final AtomicBoolean refreshingItems = new AtomicBoolean(false);
-
-    private volatile Map<String, BazaarPrice> bazaarPrices = new ConcurrentHashMap<>();
-    private volatile Map<String, Double> npcPrices = new ConcurrentHashMap<>();
-    private volatile long lastBazaarUpdateMs = 0L;
-    private volatile long lastItemsUpdateMs = 0L;
-    private volatile String statusText = "Initializing...";
-
+    private volatile Map<String, BazaarPrice> bazaar = Map.of();
+    private volatile Map<String, Double> auctions = Map.of();
+    private volatile Map<String, Double> npc = Map.of();
+    private volatile long bazaarMs, auctionsMs, itemsMs, auctionsWantedMs;
+    private volatile String statusText = "Loading...";
     private volatile DoubleSupplier taxPercent = () -> 0.0;
 
-    /** Bazaar prices are returned after this tax, as they arrive in the purse. */
     public void setTax(DoubleSupplier percent) {
         taxPercent = percent;
     }
 
-    public record BazaarPrice(double instantSell, double sellOffer) {}
-
     public void start() {
-        refreshAllAsync();
-        // Refresh Bazaar every 60 seconds, Items/NPC every 6 hours
-        scheduler.scheduleAtFixedRate(this::refreshBazaarAsync, 60, 60, TimeUnit.SECONDS);
-        scheduler.scheduleAtFixedRate(this::refreshItemsAsync, 6, 6, TimeUnit.HOURS);
+        worker.scheduleAtFixedRate(this::loadBazaar, 0, BAZAAR_SECONDS, TimeUnit.SECONDS);
+        worker.scheduleAtFixedRate(() -> {
+            if (System.currentTimeMillis() - auctionsWantedMs < AUCTIONS_WANTED_MS) loadAuctions();
+        }, 5, AUCTIONS_SECONDS, TimeUnit.SECONDS);
+        worker.scheduleAtFixedRate(this::loadItems, 1, 6 * 3600, TimeUnit.SECONDS);
     }
 
     public void refreshAllAsync() {
-        refreshBazaarAsync();
-        refreshItemsAsync();
+        worker.execute(this::loadBazaar);
+        worker.execute(this::loadAuctions);
     }
 
-    public void refreshBazaarAsync() {
-        if (!refreshingBazaar.compareAndSet(false, true)) return;
-        statusText = "Updating Bazaar...";
-        HttpRequest req = HttpRequest.newBuilder(URI.create(BAZAAR_URL))
-                .timeout(Duration.ofSeconds(10))
-                .header("User-Agent", "SkyTrack-Fabric-26.3/1.0")
-                .GET()
-                .build();
-
-        client.sendAsync(req, HttpResponse.BodyHandlers.ofString())
-                .thenAccept(resp -> {
-                    if (resp.statusCode() == 200) {
-                        parseBazaar(resp.body());
-                        lastBazaarUpdateMs = System.currentTimeMillis();
-                        statusText = "Live";
-                    } else if (resp.statusCode() == 429) {
-                        statusText = "Rate limited (429)";
-                    } else {
-                        statusText = "HTTP " + resp.statusCode();
-                    }
-                })
-                .exceptionally(err -> {
-                    statusText = "Offline (fallback)";
-                    LOGGER.debug("Bazaar fetch failed: {}", err.getMessage());
-                    return null;
-                })
-                .whenComplete((v, t) -> refreshingBazaar.set(false));
+    public void shutdown() {
+        worker.shutdownNow();
     }
 
-    public void refreshItemsAsync() {
-        if (!refreshingItems.compareAndSet(false, true)) return;
-        HttpRequest req = HttpRequest.newBuilder(URI.create(ITEMS_URL))
-                .timeout(Duration.ofSeconds(12))
-                .header("User-Agent", "SkyTrack-Fabric-26.3/1.0")
-                .GET()
-                .build();
+    // === Loading ===
 
-        client.sendAsync(req, HttpResponse.BodyHandlers.ofString())
-                .thenAccept(resp -> {
-                    if (resp.statusCode() == 200) {
-                        parseItemsNpcPrices(resp.body());
-                        lastItemsUpdateMs = System.currentTimeMillis();
-                    }
-                })
-                .exceptionally(err -> {
-                    LOGGER.debug("Items NPC fetch failed: {}", err.getMessage());
-                    return null;
-                })
-                .whenComplete((v, t) -> refreshingItems.set(false));
-    }
-
-    private void parseBazaar(String body) {
-        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
-        if (!root.has("products") || !root.get("products").isJsonObject()) return;
-        JsonObject products = root.getAsJsonObject("products");
-        Map<String, BazaarPrice> updated = new ConcurrentHashMap<>();
-
-        for (GhostDrop drop : GhostDrop.values()) {
-            if (drop.bazaarId == null || !products.has(drop.bazaarId)) continue;
-            JsonObject prod = products.getAsJsonObject(drop.bazaarId);
-            if (!prod.has("quick_status")) continue;
-            JsonObject qs = prod.getAsJsonObject("quick_status");
-            double sellPrice = qs.has("sellPrice") ? qs.get("sellPrice").getAsDouble() : 0.0; // instant sell
-            double buyPrice = qs.has("buyPrice") ? qs.get("buyPrice").getAsDouble() : 0.0;   // sell offer top
-
-            // Prefer top summary order book prices when available for better precision
-            if (prod.has("sell_summary") && prod.getAsJsonArray("sell_summary").size() > 0) {
-                JsonObject top = prod.getAsJsonArray("sell_summary").get(0).getAsJsonObject();
-                if (top.has("pricePerUnit")) sellPrice = top.get("pricePerUnit").getAsDouble();
-            }
-            if (prod.has("buy_summary") && prod.getAsJsonArray("buy_summary").size() > 0) {
-                JsonObject top = prod.getAsJsonArray("buy_summary").get(0).getAsJsonObject();
-                if (top.has("pricePerUnit")) buyPrice = top.get("pricePerUnit").getAsDouble();
-            }
-            updated.put(drop.bazaarId, new BazaarPrice(sellPrice, Math.max(buyPrice, sellPrice)));
+    private Reader open(String url) throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = client.send(HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header("User-Agent", "SkyTrack (github.com/geschrumpfter/skytrack)")
+                .header("Accept-Encoding", "gzip")
+                .build(), HttpResponse.BodyHandlers.ofInputStream());
+        InputStream body = response.body();
+        if (response.statusCode() != 200) {
+            body.close();
+            throw new IOException("HTTP " + response.statusCode());
         }
-        this.bazaarPrices = updated;
+        boolean zipped = response.headers().firstValue("Content-Encoding").orElse("").equalsIgnoreCase("gzip");
+        return new InputStreamReader(zipped ? new GZIPInputStream(body) : body, StandardCharsets.UTF_8);
     }
 
-    private void parseItemsNpcPrices(String body) {
-        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
-        if (!root.has("items") || !root.get("items").isJsonArray()) return;
-        JsonArray items = root.getAsJsonArray("items");
-        Map<String, Double> updated = new ConcurrentHashMap<>();
-
-        for (JsonElement el : items) {
-            if (!el.isJsonObject()) continue;
-            JsonObject obj = el.getAsJsonObject();
-            if (!obj.has("id") || !obj.has("npc_sell_price")) continue;
-            String id = obj.get("id").getAsString();
-            if (GhostDrop.fromSkyblockId(id) != null) {
-                updated.put(id, obj.get("npc_sell_price").getAsDouble());
-            }
+    private void loadBazaar() {
+        try (Reader in = open(BAZAAR_URL)) {
+            Map<String, BazaarPrice> loaded = readBazaar(in);
+            if (loaded.isEmpty()) throw new IOException("empty answer");
+            bazaar = loaded;
+            bazaarMs = System.currentTimeMillis();
+            statusText = "Live";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            statusText = bazaarMs == 0L ? "Offline (fallback prices)" : "Retrying (" + e.getMessage() + ")";
+            LOGGER.debug("SkyTrack Bazaar prices failed: {}", e.toString());
         }
-        this.npcPrices = updated;
     }
+
+    private void loadAuctions() {
+        try (Reader in = open(AUCTIONS_URL)) {
+            Map<String, Double> loaded = readAuctions(in);
+            if (loaded.isEmpty()) throw new IOException("empty answer");
+            auctions = loaded;
+            auctionsMs = System.currentTimeMillis();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            LOGGER.debug("SkyTrack auction prices failed: {}", e.toString());
+        }
+    }
+
+    private void loadItems() {
+        try (Reader in = open(ITEMS_URL)) {
+            Map<String, Double> loaded = new HashMap<>();
+            for (JsonElement el : JsonParser.parseReader(in).getAsJsonObject().getAsJsonArray("items")) {
+                JsonObject item = el.getAsJsonObject();
+                if (item.has("id") && item.has("npc_sell_price")) {
+                    loaded.put(item.get("id").getAsString(), item.get("npc_sell_price").getAsDouble());
+                }
+            }
+            npc = loaded;
+            itemsMs = System.currentTimeMillis();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            LOGGER.debug("SkyTrack NPC prices failed: {}", e.toString());
+        }
+    }
+
+    /** Reads the best order of each product and skips the rest of the 3.6 MB answer. */
+    static Map<String, BazaarPrice> readBazaar(Reader reader) throws IOException {
+        Map<String, BazaarPrice> out = new HashMap<>();
+        JsonReader in = new JsonReader(reader);
+        in.beginObject();
+        while (in.hasNext()) {
+            if (!in.nextName().equals("products")) {
+                in.skipValue();
+                continue;
+            }
+            in.beginObject();
+            while (in.hasNext()) {
+                String id = in.nextName();
+                double sell = 0.0, buy = 0.0;
+                in.beginObject();
+                while (in.hasNext()) {
+                    switch (in.nextName()) {
+                        case "sell_summary" -> sell = firstPrice(in);
+                        case "buy_summary" -> buy = firstPrice(in);
+                        default -> in.skipValue();
+                    }
+                }
+                in.endObject();
+                if (sell > 0.0 || buy > 0.0) out.put(id, new BazaarPrice(sell, buy));
+            }
+            in.endObject();
+        }
+        in.endObject();
+        return out;
+    }
+
+    private static double firstPrice(JsonReader in) throws IOException {
+        double price = 0.0;
+        boolean first = true;
+        in.beginArray();
+        while (in.hasNext()) {
+            if (!first) {
+                in.skipValue();
+                continue;
+            }
+            first = false;
+            in.beginObject();
+            while (in.hasNext()) {
+                if (in.nextName().equals("pricePerUnit")) price = in.nextDouble();
+                else in.skipValue();
+            }
+            in.endObject();
+        }
+        in.endArray();
+        return price;
+    }
+
+    static Map<String, Double> readAuctions(Reader reader) throws IOException {
+        Map<String, Double> out = new HashMap<>();
+        JsonReader in = new JsonReader(reader);
+        in.beginObject();
+        while (in.hasNext()) {
+            String id = in.nextName();
+            if (in.peek() == JsonToken.NUMBER) out.put(id, in.nextDouble());
+            else in.skipValue();
+        }
+        in.endObject();
+        return out;
+    }
+
+    // === Ghost drops ===
 
     public double unitPrice(GhostDrop drop, PriceSource source) {
         if (drop == null) return 0.0;
         if (drop.isCoins) return 1.0;
-
-        double npc = npcPrices.getOrDefault(drop.skyblockId, drop.defaultNpcPrice);
-        if (source == PriceSource.NPC || drop.bazaarId == null) {
-            return npc;
-        }
-        BazaarPrice bz = bazaarPrices.get(drop.bazaarId);
-        if (bz == null) {
-            return npc;
-        }
-        double chosen = (source == PriceSource.SELL_OFFER) ? bz.sellOffer() : bz.instantSell();
-        return chosen > 0.0 ? chosen * (1.0 - taxPercent.getAsDouble() / 100.0) : npc;
+        double npcPrice = npc.getOrDefault(drop.skyblockId, drop.defaultNpcPrice);
+        if (source == PriceSource.NPC || drop.bazaarId == null) return npcPrice;
+        BazaarPrice bz = bazaar.get(drop.bazaarId);
+        if (bz == null) return npcPrice;
+        double chosen = source == PriceSource.SELL_OFFER ? Math.max(bz.sellOffer(), bz.instantSell()) : bz.instantSell();
+        return chosen > 0.0 ? afterTax(chosen) : npcPrice;
     }
 
-    public double totalValue(Map<String, Double> drops, PriceSource source) {
-        if (drops == null || drops.isEmpty()) return 0.0;
-        double sum = 0.0;
-        for (Map.Entry<String, Double> e : drops.entrySet()) {
-            GhostDrop drop = GhostDrop.fromSkyblockId(e.getKey());
-            if (drop != null && e.getValue() != null && e.getValue() > 0.0) {
-                sum += e.getValue() * unitPrice(drop, source);
-            }
-        }
-        return sum;
+    private double afterTax(double price) {
+        return price * (1.0 - taxPercent.getAsDouble() / 100.0);
     }
 
-    public Map<GhostDrop, Double> valuedDrops(Map<String, Double> drops, PriceSource source) {
-        EnumMap<GhostDrop, Double> out = new EnumMap<>(GhostDrop.class);
-        if (drops == null) return out;
-        for (Map.Entry<String, Double> e : drops.entrySet()) {
-            GhostDrop drop = GhostDrop.fromSkyblockId(e.getKey());
-            if (drop != null && e.getValue() != null && e.getValue() > 0.0) {
-                out.put(drop, e.getValue() * unitPrice(drop, source));
-            }
+    // === Any item ===
+
+    public boolean isOnBazaar(String id) {
+        return bazaar.containsKey(id);
+    }
+
+    /** What one item costs; patient = with a buy order. 0 if it cannot be bought. */
+    public double buyPrice(String id, boolean patient) {
+        BazaarPrice bz = bazaar.get(id);
+        if (bz != null) {
+            double price = patient ? bz.instantSell() : bz.sellOffer();
+            return price > 0.0 ? price : Math.max(bz.instantSell(), bz.sellOffer());
         }
-        return out;
+        return auctions.getOrDefault(id, 0.0);
+    }
+
+    /** What one item brings after tax and fees; patient = with a sell offer. 0 if it cannot be sold. */
+    public double sellPrice(String id, boolean patient) {
+        BazaarPrice bz = bazaar.get(id);
+        if (bz != null) return afterTax(patient ? Math.max(bz.sellOffer(), bz.instantSell()) : bz.instantSell());
+        return afterAuctionFees(auctions.getOrDefault(id, 0.0));
+    }
+
+    /** Listing fee of a BIN auction (1%, from 10M 2%, from 100M 2.5%) and 1% when claiming from 1M. */
+    static double afterAuctionFees(double price) {
+        double listing = price >= 100_000_000.0 ? 0.025 : price >= 10_000_000.0 ? 0.02 : 0.01;
+        double claim = price >= 1_000_000.0 ? 0.01 : 0.0;
+        return price * (1.0 - listing - claim);
+    }
+
+    /**
+     * Coins that one XP adds to the value of a pet: the price step to its next traded level (100 or
+     * 200), divided by the XP in between. 0 if unknown.
+     */
+    public double petCoinsPerXp(String petId, SkyblockData.PetRarity rarity, boolean above100) {
+        wantAuctions();
+        String key = petId + ";" + rarity.ordinal();
+        double low = auctions.getOrDefault(above100 ? key + "+100" : key, 0.0);
+        double high = auctions.getOrDefault(above100 ? key + "+200" : key + "+100", 0.0);
+        double xp = above100 ? 100.0 * SkyblockData.PET_POST_100_XP_PER_LEVEL : SkyblockData.petCumulativeXp(rarity, 100);
+        if (low <= 0.0 || high <= low || xp <= 0.0) return 0.0;
+        return (afterAuctionFees(high) - afterAuctionFees(low)) / xp;
+    }
+
+    /** Auction prices are only downloaded while something on screen needs them. */
+    public void wantAuctions() {
+        long now = System.currentTimeMillis();
+        boolean first = now - auctionsWantedMs > AUCTIONS_WANTED_MS && now - auctionsMs > AUCTIONS_SECONDS * 1000L;
+        auctionsWantedMs = now;
+        if (first && !worker.isShutdown()) worker.execute(this::loadAuctions);
     }
 
     public long getLastBazaarUpdateMs() {
-        return lastBazaarUpdateMs;
+        return bazaarMs;
+    }
+
+    public long getLastAuctionUpdateMs() {
+        return auctionsMs;
     }
 
     public long getLastItemsUpdateMs() {
-        return lastItemsUpdateMs;
+        return itemsMs;
     }
 
     public String getStatusText() {
         return statusText;
     }
 
-    public boolean isRefreshing() {
-        return refreshingBazaar.get();
-    }
-
-    public void shutdown() {
-        scheduler.shutdownNow();
+    /** For tests. */
+    void set(Map<String, BazaarPrice> bazaarPrices, Map<String, Double> auctionPrices) {
+        bazaar = bazaarPrices;
+        auctions = auctionPrices;
+        bazaarMs = auctionsMs = auctionsWantedMs = System.currentTimeMillis();
+        statusText = "Live";
     }
 }

@@ -2,6 +2,8 @@ package de.eldin.skytrack.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import de.eldin.skytrack.forge.ForgeBook;
+import de.eldin.skytrack.forge.ForgeCategory;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,9 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class SkyTrackConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger("skytrack");
@@ -38,6 +42,25 @@ public final class SkyTrackConfig {
     public boolean showPetSection = true;
     public boolean showInventoryControls = true;
     public boolean compactHeroNumber = false;
+
+    // God Potion and Booster Cookie
+    public boolean showBuffTimers = true;
+    public boolean buffWarnings = true;
+    public long godPotionFullMs = 0L; // time that means a full ring
+    public long cookieFullMs = 0L;
+
+    // Pet value
+    public boolean showPetValue = true;
+    public boolean countPetValue = false;
+
+    // Forge
+    public Set<ForgeCategory> forgeHidden = EnumSet.noneOf(ForgeCategory.class);
+    public ForgeBook.Sort forgeSort = ForgeBook.Sort.PER_HOUR;
+    public double forgeMaxCost = 0.0; // 0 = no limit
+    public boolean forgeOrders = false; // buy orders and sell offers instead of instant prices
+    public int forgeVisitMinutes = 60;
+    public double quickForgePercent = 0.0;
+    public double kineticSeconds = 0.0; // read from the Gemstone Gauntlet
 
     // Where to show the HUD
     public boolean onlyInTheMist = true;
@@ -110,6 +133,11 @@ public final class SkyTrackConfig {
         if (maximumItems > 20) maximumItems = 20;
         if (maxMagicFindGhosts < 100) maxMagicFindGhosts = 100;
         if (maxMagicFindGhosts > 1000) maxMagicFindGhosts = 1000;
+        if (forgeHidden == null) forgeHidden = EnumSet.noneOf(ForgeCategory.class);
+        forgeHidden.remove(null);
+        if (forgeSort == null) forgeSort = ForgeBook.Sort.PER_HOUR;
+        forgeVisitMinutes = Math.max(5, Math.min(1440, forgeVisitMinutes));
+        quickForgePercent = Math.max(0.0, Math.min(30.0, quickForgePercent));
         if (hudPlaces == null) hudPlaces = new HashMap<>();
         if (!taxDefaultUpdated) {
             // 2.1.0 saved its default of 1.25; replace it once

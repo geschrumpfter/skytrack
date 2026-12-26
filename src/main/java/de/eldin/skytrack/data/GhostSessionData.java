@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -25,6 +26,11 @@ public final class GhostSessionData {
 
     public Bucket session = new Bucket();
     public Bucket total = new Bucket();
+
+    // Goal: coins to earn from the moment it was set (goalStart = total at that moment)
+    public double goalCoins = 0.0;
+    public Bucket goalStart = null;
+    public boolean goalReached = false;
 
     // Live Combat & Pet progression snapshot
     public int combatLevel = -1;
@@ -49,10 +55,38 @@ public final class GhostSessionData {
         public long kills = 0L;
         public double combatXpGained = 0.0;
         public double petXpGained = 0.0;
+        /** Pet XP per pet: "GOLDEN_DRAGON;LEGENDARY", with "+" at the end from level 100. */
+        public Map<String, Double> petXp = new HashMap<>();
         public double magicFindSum = 0.0;
         public long magicFindSamples = 0L;
         public double rareDropMfSum = 0.0;
         public long rareDropMfSamples = 0L;
+
+        Bucket copy() {
+            Bucket b = new Bucket();
+            b.drops.putAll(drops);
+            b.petXp.putAll(petXp);
+            b.uptimeMs = uptimeMs;
+            return b;
+        }
+
+        /** Brings data of older versions up to date. */
+        void migrate(String petKey) {
+            if (drops == null) drops = new HashMap<>();
+            // 1M coin drops are plain coins now
+            Double cash = drops.remove("BAG_OF_CASH");
+            if (cash != null && cash > 0.0) drops.merge(GhostDrop.COINS.skyblockId, cash * 1_000_000.0, Double::sum);
+            // Until 1.0.3 gems were stored per tier; now everything is in Flawed units
+            for (GhostDrop drop : GhostDrop.values()) {
+                if (!drop.isGem()) continue;
+                Double fine = drops.remove(drop.skyblockId.replace("FLAWED_", "FINE_"));
+                if (fine != null && fine > 0.0) drops.merge(drop.skyblockId, fine * 80.0, Double::sum);
+            }
+            Double boots = drops.remove("GHOSTLY_BOOTS");
+            if (boots != null && boots > 0.0) drops.merge(GhostDrop.GHOSTLY_BOOTS.skyblockId, boots, Double::sum);
+            if (petXp == null) petXp = new HashMap<>();
+            if (petXp.isEmpty() && petXpGained > 0.0 && petKey != null) petXp.put(petKey, petXpGained);
+        }
 
         public void addDrop(GhostDrop drop, double amount) {
             if (drop == null || amount <= 0.0) return;
@@ -101,6 +135,7 @@ public final class GhostSessionData {
             kills = 0L;
             combatXpGained = 0.0;
             petXpGained = 0.0;
+            petXp.clear();
             magicFindSum = 0.0;
             magicFindSamples = 0L;
             rareDropMfSum = 0.0;
@@ -120,9 +155,9 @@ public final class GhostSessionData {
         dirty = true;
     }
 
-    public void recordKill() {
-        session.kills++;
-        total.kills++;
+    public void recordKills(long kills) {
+        session.kills += kills;
+        total.kills += kills;
         dirty = true;
     }
 
@@ -137,7 +172,27 @@ public final class GhostSessionData {
         if (xp <= 0.0) return;
         session.petXpGained += xp;
         total.petXpGained += xp;
+        String key = petKey();
+        if (key != null) {
+            session.petXp.merge(key, xp, Double::sum);
+            total.petXp.merge(key, xp, Double::sum);
+        }
         dirty = true;
+    }
+
+    /** Key of the active pet in {@link Bucket#petXp}. */
+    public String petKey() {
+        if (activePetName == null || activePetName.isEmpty()) return null;
+        String id = activePetName.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_");
+        return id + ";" + petRarity().name() + (activePetLevel >= 100 ? "+" : "");
+    }
+
+    public void setGoal(double coins) {
+        goalCoins = Math.max(0.0, coins);
+        goalStart = coins > 0.0 ? total.copy() : null;
+        goalReached = false;
+        dirty = true;
+        save();
     }
 
     public void recordMagicFindSample(double mf) {
@@ -177,6 +232,7 @@ public final class GhostSessionData {
     public void resetAll() {
         session.clear();
         total.clear();
+        if (goalStart != null) goalStart.clear();
         lastDropFlashMs.clear();
         dirty = true;
         save();
@@ -198,8 +254,9 @@ public final class GhostSessionData {
                 if (data != null) {
                     if (data.session == null) data.session = new Bucket();
                     if (data.total == null) data.total = new Bucket();
-                    if (data.session.drops == null) data.session.drops = new HashMap<>();
-                    if (data.total.drops == null) data.total.drops = new HashMap<>();
+                    data.session.migrate(data.petKey());
+                    data.total.migrate(data.petKey());
+                    if (data.goalStart != null) data.goalStart.migrate(null);
                     return data;
                 }
             } catch (Exception e) {

@@ -107,6 +107,14 @@ public final class Canvas {
         add(Painter.Op.GHOST, x, y, size, 0, 0, color, null);
     }
 
+    public void potion(float x, float y, float size, int color) {
+        add(Painter.Op.POTION, x, y, size, 0, 0, color, null);
+    }
+
+    public void cookie(float x, float y, float size, int color) {
+        add(Painter.Op.COOKIE, x, y, size, 0, 0, color, null);
+    }
+
     public void text(String text, float x, float baseline, float size, int weight, int color) {
         if (!text.isEmpty()) add(Painter.Op.TEXT, x, baseline, size, weight, 0, color, text);
     }

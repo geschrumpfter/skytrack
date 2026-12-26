@@ -6,6 +6,7 @@ import de.eldin.skytrack.config.SkyTrackConfig;
 import de.eldin.skytrack.config.SummaryLineType;
 import de.eldin.skytrack.data.GhostDrop;
 import de.eldin.skytrack.data.GhostSessionData;
+import de.eldin.skytrack.tracker.BuffTimers;
 import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.util.FormatUtil;
 import net.minecraft.client.Minecraft;
@@ -185,8 +186,8 @@ public final class GhostHudOverlay {
             if (type != SummaryLineType.PROFIT_PER_HOUR && !inPetCard) cells.add(cell(type, mode, data, bucket));
         }
         return new HudLayout.Data(place + " • " + mode.label, paused, data.session.uptimeMs % HOUR_MS / (float) HOUR_MS,
-                config.priceSource.label, config.compactHeroNumber ? FormatUtil.compact(perHour) : FormatUtil.heroNumber(perHour),
-                cells, config.showPetSection ? pet(mode, data) : null, tracker.getSortedItemRows(mode));
+                goal(), config.compactHeroNumber ? FormatUtil.compact(perHour) : FormatUtil.heroNumber(perHour),
+                cells, buffs(), config.showPetSection ? pet(mode, data) : null, tracker.getSortedItemRows(mode));
     }
 
     private HudLayout.Pet pet(DisplayMode mode, GhostSessionData data) {
@@ -197,7 +198,38 @@ public final class GhostHudOverlay {
                 (float) (data.activePetProgressPercent / 100.0),
                 amount(tracker.getPetXpPerHour(mode)),
                 done ? "MAX" : FormatUtil.durationSeconds(tracker.getSecondsToNextPetLevel(mode)),
-                "LVL " + max, done ? "MAX" : FormatUtil.durationSeconds(tracker.getSecondsToMaxPetLevel(mode)));
+                "LVL " + max, done ? "MAX" : FormatUtil.durationSeconds(tracker.getSecondsToMaxPetLevel(mode)), petWorth(mode));
+    }
+
+    private String petWorth(DisplayMode mode) {
+        if (!config.showPetValue) return null;
+        double value = tracker.getPetValue(mode);
+        return value <= 0.0 ? null : "+" + FormatUtil.compact(value) + "  (" + FormatUtil.compact(tracker.getPetValuePerHour(mode)) + "/h)";
+    }
+
+    private HudLayout.Goal goal() {
+        GhostSessionData data = tracker.getData();
+        if (data.goalCoins <= 0.0) return null;
+        double earned = tracker.getGoalProfit(), seconds = tracker.getSecondsToGoal();
+        boolean reached = earned >= data.goalCoins;
+        String left = reached ? "Done!" : seconds < 0.0 ? "..." : FormatUtil.durationShort(Math.max(1000L, (long) (seconds * 1000.0)), 60_000L);
+        return new HudLayout.Goal(FormatUtil.compact(data.goalCoins), left, (float) (earned / data.goalCoins), reached);
+    }
+
+    private List<HudLayout.Buff> buffs() {
+        List<HudLayout.Buff> out = new ArrayList<>();
+        if (!config.showBuffTimers) return out;
+        addBuff(out, tracker.getBuffs().godPotion, false, "GOD POTION");
+        addBuff(out, tracker.getBuffs().cookie, true, "COOKIE");
+        return out;
+    }
+
+    private static void addBuff(List<HudLayout.Buff> out, BuffTimers.Buff buff, boolean cookie, String label) {
+        if (!buff.known()) return;
+        long now = System.currentTimeMillis();
+        // 200 steps are as smooth as the eye can see on this size and save repaints
+        float share = Math.round(buff.share(now) * 200f) / 200f;
+        out.add(new HudLayout.Buff(cookie, label, buff.display(now), share, buff.low(now), now / 500 % 2 == 0));
     }
 
     private static String amount(double value) {
@@ -235,7 +267,7 @@ public final class GhostHudOverlay {
 
     private HudLayout.Data sampleData() {
         int white = HudLayout.white();
-        return new HudLayout.Data("The Mist • Preview", false, 0.42f, config.priceSource.label,
+        return new HudLayout.Data("The Mist • Preview", false, 0.42f, new HudLayout.Goal("500M", "9h 48m", 0.12f, false),
                 config.compactHeroNumber ? "48.08M" : "48.080.697",
                 List.of(new HudLayout.Cell("TOTAL PROFIT", "20.19M", HudLayout.gold(), -1),
                         new HudLayout.Cell("SESSION TIME", "25m 12s", white, -1),
@@ -243,7 +275,10 @@ public final class GhostHudOverlay {
                         new HudLayout.Cell("AVG. MAGIC FIND", "150 / 450", white, 0.33f),
                         new HudLayout.Cell("COMBAT LEVEL", "55 (78.3%)", white, -1),
                         new HudLayout.Cell("NEXT LEVEL", "25m 9s", white, -1)),
-                config.showPetSection ? new HudLayout.Pet("Golden Dragon", "Lvl 141 / 200", 0.79f, "4.75M", "19m 39s", "LVL 200", "23h 21m 57s") : null,
+                !config.showBuffTimers ? List.of() : List.of(new HudLayout.Buff(false, "GOD POTION", "18h 24m", 0.77f, false, false),
+                        new HudLayout.Buff(true, "COOKIE", "2d 13h", 0.63f, false, false)),
+                config.showPetSection ? new HudLayout.Pet("Golden Dragon", "Lvl 141 / 200", 0.79f, "4.75M", "19m 39s", "LVL 200", "23h 21m 57s",
+                        config.showPetValue ? "+1.8M  (4.2M/h)" : null) : null,
                 List.of(new GhostTracker.ItemRow(GhostDrop.PLASMA, 24, 6_146_000, 0f),
                         new GhostTracker.ItemRow(GhostDrop.SORROW, 21, 2_625_000, 0f),
                         new GhostTracker.ItemRow(GhostDrop.FINE_AMBER_GEM, 61, 1_912_000, 0f),

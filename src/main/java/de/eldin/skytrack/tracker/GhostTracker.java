@@ -5,6 +5,8 @@ import de.eldin.skytrack.config.SkyTrackConfig;
 import de.eldin.skytrack.data.GhostDrop;
 import de.eldin.skytrack.data.GhostSessionData;
 import de.eldin.skytrack.data.SkyblockData;
+import de.eldin.skytrack.forge.ForgeBook;
+import de.eldin.skytrack.forge.ForgeSlots;
 import de.eldin.skytrack.market.SkyblockPriceService;
 import de.eldin.skytrack.util.FormatUtil;
 import net.minecraft.client.Minecraft;
@@ -19,6 +21,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.PlayerScoreEntry;
@@ -41,7 +44,7 @@ import java.util.Map;
  * Core Ghost grinding tracker engine:
  * - Detects The Mist (Dwarven Mines) via sidebar scoreboard
  * - Strictly tracks ONLY GhostDrop items via inventory diff + chat/sack parsing
- * - Tracks purse coin deltas + 1M Bag of Cash materialization drops
+ * - Tracks purse coin deltas, including the 1M coin drops
  * - Tracks time-weighted + rare-drop Magic Find for Avg. Magic Find
  * - Tracks Combat XP / Level / ETA and Pet XP / Level / Max Level (100 normal / 200 Dragon)
  * - Auto-pauses after configurable inactivity
@@ -51,6 +54,8 @@ public final class GhostTracker {
     private static final Pattern SACK_HIDDEN = Pattern.compile("\\+([\\d,]+) other items?");
     /** Rough, Flawed, Fine, Flawless, Perfect in Flawed units; see GhostDrop.resolveStack. */
     private static final double[] GEM_FACTORS = {1.0 / 80.0, 1.0, 80.0, 6400.0, 32000.0};
+    private static final Pattern COMBO = Pattern.compile("^\\+(\\d+) Kill Combo|You reached an? (\\d+) Kill Combo");
+    private static final Pattern KINETIC = Pattern.compile("Forge Timers by ([\\d.]+)s");
     private static final Pattern SHARD_LINE = Pattern.compile(
             "^(?:SHARD|CHARM|SALT|CAPTURE|LOOT SHARE|NAGA|You (?:caught|charmed|captured|received))[^\\n]*?Ghost Shards?.*",
             Pattern.CASE_INSENSITIVE);
@@ -66,8 +71,9 @@ public final class GhostTracker {
     // Reading an item's NBT copies it, so the result is kept per slot until the stack changes
     private ItemStack[] slotStacks = new ItemStack[0];
     private GhostDrop.Stack[] slotDrops = new GhostDrop.Stack[0];
-    private double killXp = 0, killRest = 0, lastXpPosition = -1;
-    private long killXpSetMs = 0L;
+    private final KillCounter killCounter = new KillCounter();
+    private final BuffTimers buffs;
+    private final ForgeSlots forgeSlots = new ForgeSlots();
     private final SkyTrackConfig config;
     private final GhostSessionData data;
     private final SkyblockPriceService prices;
@@ -94,9 +100,6 @@ public final class GhostTracker {
     // Dedup: one drop can show up as chat line AND inventory/sack gain, in either order.
     private final EnumMap<GhostDrop, List<double[]>> unmatchedChat = new EnumMap<>(GhostDrop.class);
     private final EnumMap<GhostDrop, List<double[]>> unmatchedGain = new EnumMap<>(GhostDrop.class);
-    // Action bar repeats the same XP text for a few seconds
-    private SkyblockTextParser.CombatXpEvent lastXpEvent;
-    private long lastXpSeenMs = 0L;
     private static final long INVENTORY_MATCH_MS = 3000L;
     private static final long SACK_MATCH_MS = 35_000L;
     private double lastPetTabXp = -1.0;
@@ -109,6 +112,7 @@ public final class GhostTracker {
         this.data = data;
         this.prices = prices;
         prices.setTax(() -> config.bazaarTaxPercent);
+        this.buffs = new BuffTimers(config);
         this.lastTickMs = System.currentTimeMillis();
         this.lastSaveMs = this.lastTickMs;
     }
@@ -134,6 +138,8 @@ public final class GhostTracker {
             if (now - lastTabReadMs >= 1000L) {
                 lastTabReadMs = now;
                 readTabList(client, now);
+                if (inSkyblock) buffs.read(client, now);
+                notices(client);
             }
             lastTabPollMs = now;
         }
@@ -197,7 +203,7 @@ public final class GhostTracker {
 
         if (overlay) {
             SkyblockTextParser.CombatXpEvent xp = SkyblockTextParser.parseCombatXp(raw);
-            if (xp != null && (inTheMist || config.showInAllAreasPreview)) onCombatXp(xp, now);
+            if (xp != null) onCombatXp(xp, inTheMist || config.showInAllAreasPreview, now);
             return;
         }
 
@@ -221,7 +227,7 @@ public final class GhostTracker {
         double millionDrop = SkyblockTextParser.parseGhostMillionDrop(raw);
         if (millionDrop > 0.0) {
             markActivity(now);
-            data.recordDrop(GhostDrop.BAG_OF_CASH, 1.0);
+            data.recordDrop(GhostDrop.COINS, millionDrop);
             lastMillionMs = now;
             return;
         }
@@ -232,6 +238,16 @@ public final class GhostTracker {
         }
 
         String clean = FormatUtil.stripColor(raw).trim();
+        Matcher combo = COMBO.matcher(clean);
+        if (combo.find()) {
+            boolean over = combo.group(1) == null;
+            long missed = killCounter.combo(Integer.parseInt(over ? combo.group(2) : combo.group(1)), over);
+            if (missed > 0) {
+                DebugLog.log("KILLS", missed + " added from combo");
+                data.recordKills(missed);
+            }
+            return;
+        }
         if (SHARD_LINE.matcher(clean).matches()) {
             Matcher am = SHARD_AMOUNT.matcher(clean);
             double amount = 1.0;
@@ -268,43 +284,23 @@ public final class GhostTracker {
         }
     }
 
-    /** Several kills can share one action bar update, so kills come from the XP actually gained. */
-    private void onCombatXp(SkyblockTextParser.CombatXpEvent xp, long now) {
-        double gain = xp.gained();
-        if (gain <= 0) return;
-        double position = -1;
+    private void onCombatXp(SkyblockTextParser.CombatXpEvent xp, boolean count, long now) {
+        double position = -1, required = 0;
         if (xp.requiredXp() >= 0) {
             position = xp.currentXp();
+            required = xp.requiredXp();
         } else if (data.combatLevel >= 0 && data.combatLevel < SkyblockData.MAX_COMBAT_LEVEL) {
-            position = xp.percent() / 100.0 * SkyblockData.COMBAT_XP_PER_LEVEL[data.combatLevel];
+            required = SkyblockData.COMBAT_XP_PER_LEVEL[data.combatLevel];
+            position = xp.percent() / 100.0 * required;
         }
-        boolean repeat = xp.equals(lastXpEvent) && now - lastXpSeenMs < 2500L;
-        long gap = now - lastXpSeenMs;
-        lastXpEvent = xp;
-        lastXpSeenMs = now;
-        if (repeat) return;
-
-        // Smallest recent "+X" is taken as the XP of one kill
-        if (killXp <= 0 || gain < killXp || now - killXpSetMs > 60_000L) {
-            killXp = gain;
-            killXpSetMs = now;
-        }
-        double earned = gain;
-        if (position >= 0 && lastXpPosition >= 0 && gap < 15_000L && position >= lastXpPosition
-                && position - lastXpPosition <= gain * 100) {
-            earned = position - lastXpPosition;
-        }
-        lastXpPosition = position;
+        KillCounter.Result result = killCounter.message(xp.gained(), position, required, count, now);
+        if (!result.fresh()) return;
 
         // New kills end a manual pause
         manuallyPaused = false;
         markActivity(now);
-        data.recordCombatXp(earned);
-        killRest += earned / killXp;
-        while (killRest >= 0.999) {
-            data.recordKill();
-            killRest -= 1.0;
-        }
+        data.recordCombatXp(result.xp());
+        data.recordKills(result.kills());
 
         if (xp.requiredXp() > 0) {
             data.combatCurrentLevelXp = xp.currentXp();
@@ -313,10 +309,30 @@ public final class GhostTracker {
             inferCombatLevelFromRequired(xp.requiredXp());
         } else if (xp.percent() > 0) {
             data.combatProgressPercent = xp.percent();
+            data.combatRequiredLevelXp = 0.0;
         }
         if (!sawExactPetXpThisSession) {
             double factor = SkyblockData.isCombatPet(data.activePetName) ? 1.0 : 0.25;
-            data.recordPetXp(earned * factor * config.petXpMultiplier);
+            data.recordPetXp(result.xp() * factor * config.petXpMultiplier);
+        }
+    }
+
+    /** Chat messages: buff warnings and a reached goal. */
+    private void notices(Minecraft client) {
+        String text = buffs.pollNotice();
+        if (text != null && config.buffWarnings) say(client, "§c" + text);
+        if (data.goalCoins > 0.0 && !data.goalReached && getGoalProfit() >= data.goalCoins) {
+            data.goalReached = true;
+            data.save();
+            say(client, "§aGoal reached: " + FormatUtil.compact(data.goalCoins) + " coins!");
+        }
+    }
+
+    private static void say(Minecraft client, String text) {
+        try {
+            client.player.sendSystemMessage(Component.literal("§6[SkyTrack] " + text));
+        } catch (LinkageError ignored) {
+            // Only a message
         }
     }
 
@@ -503,6 +519,7 @@ public final class GhostTracker {
             String raw = comp.getString();
             String clean = FormatUtil.stripColor(raw);
             if (logTab) DebugLog.log("TAB", clean);
+            if (forgeSlots.line(clean)) continue;
 
             Matcher combat = TAB_COMBAT.matcher(clean);
             if (combat.find()) {
@@ -550,7 +567,11 @@ public final class GhostTracker {
                                     && !manuallyPaused
                                     && (inTheMist || config.showInAllAreasPreview)) {
                                 double delta = xpSnap.currentXp() - lastPetTabXp;
-                                if (delta > 0.0 && delta < 500_000.0 && data.activePetLevel == lastPetTabLevel) {
+                                if (data.activePetLevel == lastPetTabLevel + 1 && lastPetTabLevel > 0) {
+                                    delta += SkyblockData.petXpForNextLevel(data.petRarity(), lastPetTabLevel, 200);
+                                }
+                                if (delta > 0.0 && delta < 500_000.0
+                                        && (data.activePetLevel == lastPetTabLevel || data.activePetLevel == lastPetTabLevel + 1)) {
                                     data.recordPetXp(delta);
                                     sawExactPetXpThisSession = true;
                                 }
@@ -562,6 +583,22 @@ public final class GhostTracker {
                     }
                 }
             }
+        }
+        forgeSlots.done(inTheMist && isActivelyTracking(), now);
+    }
+
+    /** Reads the current Kinetic strength from the lore, it depends on the gems in the gauntlet. */
+    private void readGauntlet(ItemStack stack) {
+        ItemLore lore = stack.get(DataComponents.LORE);
+        if (lore == null) return;
+        StringBuilder text = new StringBuilder();
+        for (Component line : lore.lines()) text.append(FormatUtil.stripColor(line.getString())).append(' ');
+        Matcher m = KINETIC.matcher(text);
+        if (!m.find()) return;
+        double seconds = SkyblockTextParser.parseNumber(m.group(1));
+        if (seconds != config.kineticSeconds) {
+            config.kineticSeconds = seconds;
+            config.save();
         }
     }
 
@@ -618,7 +655,9 @@ public final class GhostTracker {
             if (stack.isEmpty()) continue;
             if (slotStacks[i] != stack) {
                 slotStacks[i] = stack;
-                slotDrops[i] = GhostDrop.resolveStack(extractSkyblockId(stack),
+                String id = extractSkyblockId(stack);
+                if (id.equals("GEMSTONE_GAUNTLET")) readGauntlet(stack);
+                slotDrops[i] = GhostDrop.resolveStack(id,
                         FormatUtil.stripColor(stack.getHoverName().getString()));
             }
             GhostDrop.Stack s = slotDrops[i];
@@ -681,8 +720,7 @@ public final class GhostTracker {
         unmatchedGain.clear();
         putIntoSack.clear();
         takenFromSack.clear();
-        killXp = 0;
-        killRest = 0;
+        killCounter.reset();
     }
 
     public boolean shouldRenderHud() {
@@ -709,9 +747,77 @@ public final class GhostTracker {
     }
 
     public double getTotalProfit(DisplayMode mode) {
+        return value(data.bucket(mode));
+    }
+
+    private double value(GhostSessionData.Bucket b) {
         double sum = 0.0;
-        for (ItemRow row : getSortedItemRows(mode)) sum += row.coinValue();
+        for (ItemRow row : rows(b)) sum += row.coinValue();
         return sum;
+    }
+
+    // === Goal ===
+
+    /** Coins earned since the goal was set. */
+    public double getGoalProfit() {
+        if (data.goalStart == null) return 0.0;
+        return Math.max(0.0, value(data.total) - value(data.goalStart));
+    }
+
+    /** Farming time left, or -1 if there is no rate yet. */
+    public double getSecondsToGoal() {
+        double left = data.goalCoins - getGoalProfit();
+        if (left <= 0.0) return 0.0;
+        double rate = getProfitPerHour(rateMode());
+        return rate > 1.0 ? left / rate * 3600.0 : -1.0;
+    }
+
+    /** The first minutes of a session depend on luck too much, so the total is used until then. */
+    private DisplayMode rateMode() {
+        return data.session.uptimeMs >= 5 * 60_000L ? DisplayMode.SESSION : DisplayMode.TOTAL;
+    }
+
+    // === Pet value ===
+
+    /** Coins the pets have gained in value through XP; 0 if there are no prices. */
+    public double getPetValue(DisplayMode mode) {
+        return petValue(data.bucket(mode));
+    }
+
+    private double petValue(GhostSessionData.Bucket b) {
+        double sum = 0.0;
+        for (Map.Entry<String, Double> e : b.petXp.entrySet()) {
+            boolean above100 = e.getKey().endsWith("+");
+            String[] key = (above100 ? e.getKey().substring(0, e.getKey().length() - 1) : e.getKey()).split(";");
+            if (key.length != 2) continue;
+            sum += e.getValue() * prices.petCoinsPerXp(key[0], SkyblockData.PetRarity.fromString(key[1]), above100);
+        }
+        return sum;
+    }
+
+    public double getPetValuePerHour(DisplayMode mode) {
+        double hours = data.bucket(mode).uptimeHours();
+        return hours <= 0.0005 ? 0.0 : getPetValue(mode) / hours;
+    }
+
+    // === Forge ===
+
+    public ForgeSlots getForgeSlots() {
+        return forgeSlots;
+    }
+
+    /** How many times faster the forge runs while farming; measured if possible, otherwise estimated. */
+    public double getForgeSpeed() {
+        if (forgeSlots.measured() > 0.0) return forgeSlots.measured();
+        return ForgeBook.kineticSpeed(config.kineticSeconds, getKillsPerHour(rateMode()));
+    }
+
+    public double getForgeKillsPerHour() {
+        return getKillsPerHour(rateMode());
+    }
+
+    public BuffTimers getBuffs() {
+        return buffs;
     }
 
     public double getProfitPerHour(DisplayMode mode) {
@@ -803,10 +909,17 @@ public final class GhostTracker {
     public record ItemRow(GhostDrop drop, double quantity, double coinValue, float flash) {}
 
     public List<ItemRow> getSortedItemRows(DisplayMode mode) {
-        GhostSessionData.Bucket b = data.bucket(mode);
+        return rows(data.bucket(mode));
+    }
+
+    private List<ItemRow> rows(GhostSessionData.Bucket b) {
         List<ItemRow> rows = new ArrayList<>();
         for (GhostDrop drop : GhostDrop.values()) {
             double qty = b.getDrop(drop);
+            if (drop == GhostDrop.PET_XP && config.countPetValue) {
+                double value = petValue(b);
+                if (value > 0.0) rows.add(new ItemRow(drop, 1.0, value, 0f));
+            }
             if (qty <= 0.0) continue;
             float flash = config.highlightChanges ? data.getFlashIntensity(drop) : 0f;
             if (drop.isGem()) {

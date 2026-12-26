@@ -9,6 +9,7 @@ import java.awt.Shape;
 import java.awt.font.FontRenderContext;
 import java.awt.font.TextAttribute;
 import java.awt.geom.Arc2D;
+import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
@@ -22,7 +23,7 @@ import java.util.Map;
 
 /** Paints a list of draw commands with real anti-aliasing. Knows nothing about Minecraft. */
 final class Painter {
-    enum Op { FILL, ROUND, OUTLINE, ARC, GHOST, TEXT, CLIP, UNCLIP }
+    enum Op { FILL, ROUND, OUTLINE, ARC, GHOST, POTION, COOKIE, TEXT, CLIP, UNCLIP }
 
     /** a..e: meaning depends on the operation; for TEXT: x, baseline, size, weight. */
     record Cmd(Op op, float a, float b, float c, float d, float e, int color, String text) {}
@@ -81,6 +82,8 @@ final class Painter {
                     else if (turn > 0f) g.draw(new Arc2D.Float(x - w, y - w, w * 2, w * 2, 90, -360 * turn, Arc2D.OPEN));
                 }
                 case GHOST -> ghost(g, x, y, w, c.color);
+                case POTION -> potion(g, x, y, w, c.color);
+                case COOKIE -> cookie(g, x, y, w, c.color);
                 case TEXT -> {
                     g.setFont(pick(c.text, (int) c.d).deriveFont(w));
                     g.drawString(c.text, x, y);
@@ -111,5 +114,36 @@ final class Painter {
         g.setColor(new Color(0xFF1B2A33, true));
         g.fill(new Ellipse2D.Float(x + s * 0.27f, y + s * 0.33f, s * 0.16f, s * 0.23f));
         g.fill(new Ellipse2D.Float(x + s * 0.57f, y + s * 0.33f, s * 0.16f, s * 0.23f));
+    }
+
+    /** Round flask with a cork; the color is the liquid. */
+    private static void potion(Graphics2D g, float x, float y, float s, int color) {
+        Path2D.Float flask = new Path2D.Float();
+        flask.moveTo(x + s * 0.39f, y + s * 0.20f);
+        flask.lineTo(x + s * 0.39f, y + s * 0.38f);
+        flask.curveTo(x + s * 0.02f, y + s * 0.52f, x + s * 0.06f, y + s, x + s * 0.50f, y + s);
+        flask.curveTo(x + s * 0.94f, y + s, x + s * 0.98f, y + s * 0.52f, x + s * 0.61f, y + s * 0.38f);
+        flask.lineTo(x + s * 0.61f, y + s * 0.20f);
+        flask.closePath();
+        g.setColor(new Color(0xFFDDF3F5, true));
+        g.fill(flask);
+        Area liquid = new Area(flask);
+        liquid.intersect(new Area(new Rectangle2D.Float(x, y + s * 0.56f, s, s * 0.5f)));
+        g.setColor(new Color(color, true));
+        g.fill(liquid);
+        g.setColor(new Color(0xFFB98A5E, true));
+        g.fill(new RoundRectangle2D.Float(x + s * 0.36f, y + s * 0.02f, s * 0.28f, s * 0.17f, s * 0.08f, s * 0.08f));
+        g.setColor(new Color(0x99FFFFFF, true));
+        g.fill(new Ellipse2D.Float(x + s * 0.27f, y + s * 0.64f, s * 0.13f, s * 0.16f));
+    }
+
+    private static void cookie(Graphics2D g, float x, float y, float s, int color) {
+        Area body = new Area(new Ellipse2D.Float(x + s * 0.03f, y + s * 0.03f, s * 0.94f, s * 0.94f));
+        body.subtract(new Area(new Ellipse2D.Float(x + s * 0.72f, y - s * 0.10f, s * 0.40f, s * 0.40f)));
+        g.setColor(new Color(color, true));
+        g.fill(body);
+        g.setColor(new Color(0xFF5B3420, true));
+        float[][] chips = {{0.24f, 0.24f, 0.17f}, {0.52f, 0.36f, 0.14f}, {0.20f, 0.56f, 0.14f}, {0.46f, 0.66f, 0.18f}, {0.70f, 0.56f, 0.13f}};
+        for (float[] c : chips) g.fill(new Ellipse2D.Float(x + s * c[0], y + s * c[1], s * c[2], s * c[2]));
     }
 }

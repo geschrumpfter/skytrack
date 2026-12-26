@@ -5,7 +5,16 @@ Ghost profit tracker for Hypixel SkyBlock (Fabric, Minecraft 26.3).
 - Profit per hour, drops, kills, Magic Find, Combat and pet XP in The Mist
 - Live Bazaar and NPC prices, with Bazaar tax
 - Movable HUD: drag to move, mouse wheel to resize
+- Timers for God Potion and Booster Cookie
+- What the pet gains in value through XP
+- Forge Flipper: profit of all forge recipes, with the real forge time while Kinetic of the Gemstone
+  Gauntlet is running
+
+## Commands
+
 - `/skytrack` opens the settings
+- `/skytrack goal 500m` (or `1.5b`) sets a coin goal, `/skytrack goal off` removes it
+- `/skytrack hud`, `/skytrack reset`, `/skytrack pause`
 
 ## Install
 
@@ -21,3 +30,10 @@ To publish a version: add `release/skytrack-<version>.jar`, then update `version
 
 The bundled Poppins font is licensed under the SIL Open Font License, see
 `src/main/resources/assets/skytrack/font/OFL.txt`.
+
+## Data
+
+- Bazaar and NPC prices: public Hypixel API, every 30 seconds
+- Auction prices: [EliteSkyblock](https://eliteskyblock.com), every 2 minutes and only while needed
+- Forge recipes: [NotEnoughUpdates-REPO](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO), MIT license,
+  see `src/main/resources/assets/skytrack/forge-LICENSE.txt`

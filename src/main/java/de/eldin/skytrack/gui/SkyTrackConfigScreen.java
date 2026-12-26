@@ -55,6 +55,9 @@ public final class SkyTrackConfigScreen extends Screen {
     private NumericModal activeModal = null;
     private final String version = "v" + Updater.currentVersion() + " • 26.3";
     private EditBox modalInput;
+    private EditBox searchInput;
+    private boolean searching;
+    private final ForgePanel forge;
     private static final int MODAL_W = 240, MODAL_H = 96;
 
     private final HudFont font = HudFont.INSTANCE;
@@ -72,13 +75,14 @@ public final class SkyTrackConfigScreen extends Screen {
     private final List<Zone> zones = new ArrayList<>();
     private final List<Zone> overlayZones = new ArrayList<>();
 
-    private record Zone(int x, int y, int w, int h, Runnable action) {}
+    record Zone(int x, int y, int w, int h, Runnable action) {}
     private record SliderDrag(int x, int w, double min, double max, Consumer<Double> setter) {}
     private record Dropdown(int x, int y, int w, List<String> options, String selected, Consumer<String> onPick) {}
     private record NumericModal(String title, String subtitle, Consumer<Double> onSave) {}
 
     public enum Category {
         GHOSTS("Ghosts", "Profit Trackers", Items.CREEPER_HEAD),
+        FORGE("Forge Flipper", "Profit Trackers", Items.LAVA_BUCKET),
         HUD_LAYOUT("HUD Layout", "General", Items.COMPASS),
         COMBAT_PETS("Combat & Pets", "General", Items.DIAMOND_SWORD),
         API_PRICES("API & Prices", "General", Items.GOLD_INGOT);
@@ -99,6 +103,37 @@ public final class SkyTrackConfigScreen extends Screen {
         this.tracker = tracker;
         this.hudOverlay = hudOverlay;
         this.config = tracker.getConfig();
+        this.forge = new ForgePanel(tracker, new ForgePanel.Host() {
+            @Override
+            public String search() {
+                return searchInput == null ? "" : searchInput.getValue();
+            }
+
+            @Override
+            public boolean searching() {
+                return searching;
+            }
+
+            @Override
+            public void startSearch() {
+                focus(searchInput);
+            }
+
+            @Override
+            public void number(String title, String subtitle, String initial, Consumer<Double> onSave) {
+                openNumericModal(title, subtitle, initial, onSave);
+            }
+        });
+    }
+
+    /** Typing only reaches the edit box that the screen itself has focused. */
+    private void focus(EditBox box) {
+        searching = box != null && box == searchInput;
+        setFocused(box);
+        if (box != null) {
+            box.setFocused(true);
+            box.visible = true;
+        }
     }
 
     @Override
@@ -109,6 +144,10 @@ public final class SkyTrackConfigScreen extends Screen {
         this.modalInput.setMaxLength(16);
         this.modalInput.visible = false;
         this.addRenderableWidget(this.modalInput);
+        this.searchInput = new EditBox(minecraft.font, 0, 0, 180, 16, Component.literal("Search"));
+        this.searchInput.setMaxLength(40);
+        this.searchInput.visible = false;
+        this.addRenderableWidget(this.searchInput);
     }
 
     @Override
@@ -157,6 +196,7 @@ public final class SkyTrackConfigScreen extends Screen {
         int startY = contentY - (int) Math.round(scrollY);
         int endY = switch (activeCategory) {
             case GHOSTS -> drawGhostsPanel(g, cx, cy, startY);
+            case FORGE -> forge.draw(g, zones, cx, cy, contentX, startY, contentW, contentY, contentY + contentH);
             case HUD_LAYOUT -> drawHudLayoutPanel(g, cx, cy, startY);
             case COMBAT_PETS -> drawCombatPetsPanel(g, cx, cy, startY);
             case API_PRICES -> drawApiPricesPanel(g, cx, cy, startY);
@@ -185,6 +225,7 @@ public final class SkyTrackConfigScreen extends Screen {
 
         // The edit box only handles typing; its text is drawn by the dialog
         modalInput.visible = false;
+        searchInput.visible = false;
         super.extractRenderState(graphics, mouseX, mouseY, delta);
 
         if (activeDropdown != null) {
@@ -200,6 +241,8 @@ public final class SkyTrackConfigScreen extends Screen {
             drawNumericModal(overlay, mouseX, mouseY, activeModal, x, y);
             overlay.show(graphics, x * pixels, y * pixels);
             modalInput.visible = true;
+        } else if (searching) {
+            searchInput.visible = true;
         }
     }
 
@@ -240,6 +283,7 @@ public final class SkyTrackConfigScreen extends Screen {
 
             zones.add(new Zone(sx, y, sw, 26, () -> {
                 activeCategory = cat;
+                focus(null);
                 scrollY = 0.0;
                 activeDropdown = null;
             }));
@@ -286,12 +330,14 @@ public final class SkyTrackConfigScreen extends Screen {
     private void drawHeader(Canvas g, int mouseX, int mouseY) {
         String title = switch (activeCategory) {
             case GHOSTS -> "Ghost Profit Tracker";
+            case FORGE -> "Forge Flipper";
             case HUD_LAYOUT -> "HUD Layout & Appearance";
             case COMBAT_PETS -> "Combat, Magic Find & Pets";
             case API_PRICES -> "Live API & Drop Prices";
         };
         String sub = switch (activeCategory) {
             case GHOSTS -> "Configure profit tracking, pricing, summary lines, and display details for The Mist.";
+            case FORGE -> "What earns the most in the forge while you kill ghosts. Click a group to hide it.";
             case HUD_LAYOUT -> "Size, position and look of the Profit HUD.";
             case COMBAT_PETS -> "Configure Max Magic Find target for Ghosts and Dragon pet level caps.";
             case API_PRICES -> "Live Bazaar Instant Sell, Sell Offer, and official Hypixel NPC prices.";
@@ -432,6 +478,20 @@ public final class SkyTrackConfigScreen extends Screen {
                     "Display Pet XP/h, Next Level, and Max Level (100/200) card.",
                     config.showPetSection, () -> {
                         config.showPetSection = !config.showPetSection;
+                        config.save();
+                    });
+
+            y = drawToggleRow(g, mx, my, y, "Potion & Cookie Timers",
+                    "Rings for God Potion and Booster Cookie that run empty.",
+                    config.showBuffTimers, () -> {
+                        config.showBuffTimers = !config.showBuffTimers;
+                        config.save();
+                    });
+
+            y = drawToggleRow(g, mx, my, y, "Potion & Cookie Warnings",
+                    "Chat message 10 minutes before they run out.",
+                    config.buffWarnings, () -> {
+                        config.buffWarnings = !config.buffWarnings;
                         config.save();
                     });
 
@@ -662,6 +722,20 @@ public final class SkyTrackConfigScreen extends Screen {
                     config.save();
                 });
 
+        y = drawToggleRow(g, mx, my, y, "Show Pet XP Worth",
+                "How much more your pet is worth through the XP, from auction prices.",
+                config.showPetValue, () -> {
+                    config.showPetValue = !config.showPetValue;
+                    config.save();
+                });
+
+        y = drawToggleRow(g, mx, my, y, "Count Pet XP as Profit",
+                "Adds it to Total Profit. You only get these coins if you sell the pet.",
+                config.countPetValue, () -> {
+                    config.countPetValue = !config.countPetValue;
+                    config.save();
+                });
+
         y = drawSliderRow(g, mx, my, y, "Pet XP Multiplier",
                 "Fallback multiplier if Tab doesn't display live Pet XP.",
                 config.petXpMultiplier, 0.25, 2.5, String.format(Locale.US, "%.2fx", config.petXpMultiplier),
@@ -702,7 +776,7 @@ public final class SkyTrackConfigScreen extends Screen {
         boolean live = ps.getLastBazaarUpdateMs() > 0L;
         RenderUtil.drawText(g, "Hypixel Public API v2", contentX + 12, y + 10, RenderUtil.COL_TEXT);
         RenderUtil.drawScaledText(g, font,
-                ps.getStatusText() + " • Updated " + FormatUtil.ageShort(ps.getLastBazaarUpdateMs()),
+                ps.getStatusText() + " • Every " + SkyblockPriceService.BAZAAR_SECONDS + "s • Updated " + FormatUtil.ageShort(ps.getLastBazaarUpdateMs()),
                 contentX + 12, y + 23, 0.78f, live ? RenderUtil.COL_GREEN : RenderUtil.COL_AMBER, false);
 
         int bx = contentX + contentW - 106;
@@ -727,7 +801,7 @@ public final class SkyTrackConfigScreen extends Screen {
         y += 20;
 
         for (GhostDrop drop : GhostDrop.values()) {
-            if (drop.isCoins) continue;
+            if (drop.isCoins || drop == GhostDrop.PET_XP) continue;
             RenderUtil.drawCard(g, contentX, y, contentW, 18, 3, RenderUtil.COL_CARD, RenderUtil.COL_DIVIDER);
             RenderUtil.drawScaledItem(g, drop.icon(), contentX + 6, y + 2.5f, 0.78f);
             RenderUtil.drawText(g, RenderUtil.trim(font, drop.displayName, contentW - 230), contentX + 26, y + 5, RenderUtil.COL_TEXT_SOFT);
@@ -857,8 +931,7 @@ public final class SkyTrackConfigScreen extends Screen {
         activeModal = new NumericModal(title, subtitle, onSave);
         if (modalInput != null) {
             modalInput.setValue(initial);
-            modalInput.setFocused(true);
-            modalInput.visible = true;
+            focus(modalInput);
         }
     }
 
@@ -927,6 +1000,7 @@ public final class SkyTrackConfigScreen extends Screen {
                 }
                 return true;
             }
+            if (searching) focus(null);
             for (int i = zones.size() - 1; i >= 0; i--) {
                 Zone z = zones.get(i);
                 if (RenderUtil.inside(mx, my, z.x, z.y, z.w, z.h)) {
@@ -985,6 +1059,10 @@ public final class SkyTrackConfigScreen extends Screen {
                 return true;
             }
             return super.keyPressed(event);
+        }
+        if (event.isEscape() && searching) {
+            focus(null);
+            return true;
         }
         if (event.isEscape() && activeDropdown != null) {
             activeDropdown = null;

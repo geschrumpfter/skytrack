@@ -1,8 +1,15 @@
 package de.eldin.skytrack;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
+import de.eldin.skytrack.data.GhostSessionData;
 import de.eldin.skytrack.gui.Canvas;
 import de.eldin.skytrack.gui.GlassBlur;
+import de.eldin.skytrack.tracker.GhostTracker;
 import de.eldin.skytrack.update.Updater;
+import de.eldin.skytrack.util.FormatUtil;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -56,9 +63,40 @@ final class Hooks {
             }
         });
 
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
+                ClientCommands.literal("skytrack").then(ClientCommands.literal("goal")
+                        .executes(c -> goal(c.getSource(), ""))
+                        .then(ClientCommands.argument("amount", StringArgumentType.greedyString())
+                                .executes(c -> goal(c.getSource(), StringArgumentType.getString(c, "amount")))))));
+
         // Loading fonts takes a moment; do it before the HUD is first shown
         Thread fonts = new Thread(Canvas::warmUp, "skytrack-fonts");
         fonts.setDaemon(true);
         fonts.start();
+    }
+
+    /** /skytrack goal 500m, /skytrack goal off, /skytrack goal */
+    private static int goal(FabricClientCommandSource source, String text) {
+        GhostTracker tracker = SkyTrackClient.getTracker();
+        GhostSessionData data = tracker.getData();
+        String answer;
+        if (text.isBlank()) {
+            answer = data.goalCoins > 0.0
+                    ? "§fGoal: " + FormatUtil.compact(tracker.getGoalProfit()) + " of " + FormatUtil.compact(data.goalCoins) + ". §7/skytrack goal off removes it."
+                    : "§fNo goal set. §7Example: /skytrack goal 500m or /skytrack goal 1.5b";
+        } else if (text.strip().matches("(?i)off|clear|reset|0")) {
+            data.setGoal(0.0);
+            answer = "§fGoal removed.";
+        } else {
+            double coins = FormatUtil.parseCoins(text);
+            if (coins >= 1000.0) {
+                data.setGoal(coins);
+                answer = "§aGoal set: " + FormatUtil.compact(coins) + " coins. §7It counts everything you farm from now on.";
+            } else {
+                answer = "§cI don't understand \"" + text + "\". §7Example: 500m or 1.5b";
+            }
+        }
+        source.sendFeedback(Component.literal("§6[SkyTrack] " + answer));
+        return 1;
     }
 }

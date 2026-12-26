@@ -19,11 +19,6 @@ public enum GhostDrop {
             Items.GOLD_NUGGET,
             "Coins"
     ),
-    BAG_OF_CASH(
-            "BAG_OF_CASH", "Bag of Cash", null, 1_000_000.0, false,
-            Items.SUNFLOWER,
-            "Bag of Cash"
-    ),
     SORROW(
             "SORROW", "Sorrow", "SORROW", 50_000.0, false,
             Items.GHAST_TEAR,
@@ -136,6 +131,13 @@ public enum GhostDrop {
             "FINE_PERIDOT_GEM", "Fine Peridot Gemstone", "FINE_PERIDOT_GEM", 25_600.0, false,
             Items.SLIME_BALL,
             "Fine Peridot Gemstone"
+    ),
+
+    /** Not an item: value gained by the pet, only shown if it is counted as profit. */
+    PET_XP(
+            "PET_XP", "Pet XP", null, 0.0, false,
+            Items.EXPERIENCE_BOTTLE,
+            "Pet XP (not an item)"
     );
 
     public final String skyblockId;
