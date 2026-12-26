@@ -5,7 +5,7 @@ import net.minecraft.world.item.ItemStack;
 /** Colors and shared shapes of the settings screens. */
 public final class RenderUtil {
     // Sleek dark slate + warm orange accent palette (inspired by Image 4)
-    public static final int COL_BACKDROP      = 0x990A0D0E;
+    public static final int COL_BACKDROP      = 0x660A0D0E;
     public static final int COL_WINDOW        = 0xF5141A1C;
     public static final int COL_SIDEBAR       = 0xFF111618;
     public static final int COL_CARD          = 0xFF1B2225;

@@ -32,7 +32,7 @@ public final class Canvas {
         return t;
     });
 
-    private record Item(ItemStack stack, float x, float y, float scale, int[] clip) {}
+    private record Item(ItemStack stack, float x, float y, float scale, float[] clip) {}
 
     /** One picture: what to paint and where its items go. */
     private record Picture(List<Painter.Cmd> cmds, List<Item> items, float scale, int width, int height) {
@@ -44,7 +44,7 @@ public final class Canvas {
     private final Identifier id;
     private List<Painter.Cmd> cmds = new ArrayList<>();
     private List<Item> items = new ArrayList<>();
-    private int[] clip;
+    private float[] clip;
     private float originX, originY, scale;
     private int width, height;
 
@@ -136,7 +136,7 @@ public final class Canvas {
     }
 
     public void enableScissor(int x0, int y0, int x1, int y1) {
-        clip = new int[]{x0, y0, x1, y1};
+        clip = new float[]{x0 - originX, y0 - originY, x1 - originX, y1 - originY};
         add(Painter.Op.CLIP, x0, y0, x1 - x0, y1 - y0, 0, 0, null);
     }
 
@@ -168,7 +168,11 @@ public final class Canvas {
         pose.popMatrix();
 
         for (Item item : shown.items) {
-            if (item.clip != null) g.enableScissor(item.clip[0], item.clip[1], item.clip[2], item.clip[3]);
+            if (item.clip != null) {
+                float k = shown.scale * toGui, x = pixelX * toGui, y = pixelY * toGui;
+                g.enableScissor(Math.round(x + item.clip[0] * k), Math.round(y + item.clip[1] * k),
+                        Math.round(x + item.clip[2] * k), Math.round(y + item.clip[3] * k));
+            }
             pose.pushMatrix();
             pose.translate((pixelX + item.x * shown.scale) * toGui, (pixelY + item.y * shown.scale) * toGui);
             pose.scale(item.scale * shown.scale * toGui, item.scale * shown.scale * toGui);

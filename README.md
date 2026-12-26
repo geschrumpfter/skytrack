@@ -14,7 +14,7 @@ Ghost profit tracker for Hypixel SkyBlock (Fabric, Minecraft 26.3).
 
 ## Commands
 
-- `/skytrack` opens the settings
+- `/st` or `/skytrack` opens the settings; all commands work with both
 - `/skytrack goal 500m` (or `1.5b`) sets a coin goal, `/skytrack goal off` removes it
 - `/skytrack hud`, `/skytrack reset`, `/skytrack pause`
 

@@ -70,11 +70,14 @@ final class Hooks {
             }
         });
 
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
-                ClientCommands.literal("skytrack").then(ClientCommands.literal("goal")
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> {
+            for (String name : new String[]{"skytrack", "st"}) {
+                dispatcher.register(ClientCommands.literal(name).then(ClientCommands.literal("goal")
                         .executes(c -> goal(c.getSource(), ""))
                         .then(ClientCommands.argument("amount", StringArgumentType.greedyString())
-                                .executes(c -> goal(c.getSource(), StringArgumentType.getString(c, "amount")))))));
+                                .executes(c -> goal(c.getSource(), StringArgumentType.getString(c, "amount"))))));
+            }
+        });
 
         // Loading fonts takes a moment; do it before the HUD is first shown
         Thread fonts = new Thread(Canvas::warmUp, "skytrack-fonts");
@@ -89,8 +92,8 @@ final class Hooks {
         String answer;
         if (text.isBlank()) {
             answer = data.goalCoins > 0.0
-                    ? "§fGoal: " + FormatUtil.compact(tracker.getGoalProfit()) + " of " + FormatUtil.compact(data.goalCoins) + ". §7/skytrack goal off removes it."
-                    : "§fNo goal set. §7Example: /skytrack goal 500m or /skytrack goal 1.5b";
+                    ? "§fGoal: " + FormatUtil.compact(tracker.getGoalProfit()) + " of " + FormatUtil.compact(data.goalCoins) + ". §7/st goal off removes it."
+                    : "§fNo goal set. §7Example: /st goal 500m or /st goal 1.5b";
         } else if (text.strip().matches("(?i)off|clear|reset|0")) {
             data.setGoal(0.0);
             answer = "§fGoal removed.";

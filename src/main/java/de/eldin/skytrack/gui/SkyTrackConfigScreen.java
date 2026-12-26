@@ -39,6 +39,11 @@ public final class SkyTrackConfigScreen extends Screen {
     private boolean settingsExpanded = true;
     private boolean detailsExpanded = true;
     private double scrollY = 0.0;
+
+    private static final int WINDOW_W = 622, WINDOW_H = 364;
+    private static final float SCREEN_SHARE_W = 0.74f, SCREEN_SHARE_H = 0.82f;
+    /** GUI pixels per layout unit. */
+    private float zoom = 1f;
     private double maxScrollY = 0.0;
 
     // Summary Lines interactive state
@@ -170,10 +175,13 @@ public final class SkyTrackConfigScreen extends Screen {
     }
 
     private void recomputeLayout() {
-        this.winW = Math.max(500, Math.min(this.width - 24, 760));
-        this.winH = Math.max(300, Math.min(this.height - 24, 490));
-        this.winX = (this.width - this.winW) / 2;
-        this.winY = (this.height - this.winH) / 2;
+        // The window has a fixed layout and is zoomed as a whole, so it always covers the same part of
+        // the screen, whatever the resolution and the GUI scale are
+        zoom = Math.min(this.width * SCREEN_SHARE_W / WINDOW_W, this.height * SCREEN_SHARE_H / WINDOW_H);
+        this.winW = WINDOW_W;
+        this.winH = WINDOW_H;
+        this.winX = Math.round((this.width / zoom - this.winW) / 2);
+        this.winY = Math.round((this.height / zoom - this.winH) / 2);
         this.sideW = Math.min(156, Math.max(128, this.winW / 4));
         this.contentX = winX + sideW + 14;
         this.contentY = winY + 46;
@@ -192,11 +200,12 @@ public final class SkyTrackConfigScreen extends Screen {
         }
     }
 
-    private void drawScreen(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    private void drawScreen(GuiGraphicsExtractor graphics, int guiMouseX, int guiMouseY, float delta) {
         zones.clear();
         overlayZones.clear();
         recomputeLayout();
-        int pixels = minecraft.getWindow().getGuiScale();
+        float pixels = minecraft.getWindow().getGuiScale() * zoom;
+        int mouseX = (int) Math.floor(guiMouseX / zoom), mouseY = (int) Math.floor(guiMouseY / zoom);
         boolean covered = activeDropdown != null || activeModal != null;
         // Nothing below an open menu reacts to the mouse
         int mx = covered ? -1 : mouseX, my = covered ? -1 : mouseY;
@@ -245,25 +254,25 @@ public final class SkyTrackConfigScreen extends Screen {
             int thumbY = trackY + Math.round((trackH - thumbH) * (float) (scrollY / maxScrollY));
             g.round(trackX, thumbY, 3, thumbH, 1.5f, RenderUtil.COL_ACCENT);
         }
-        g.show(graphics, winX * pixels, winY * pixels);
+        g.show(graphics, Math.round(winX * pixels), Math.round(winY * pixels));
 
         // The edit box only handles typing; its text is drawn by the dialog
         modalInput.visible = false;
         searchInput.visible = false;
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics, guiMouseX, guiMouseY, delta);
 
         if (activeDropdown != null) {
             Dropdown d = activeDropdown;
             overlay.begin(d.x, d.y, d.w, d.options.size() * 18 + 4, pixels);
             drawDropdown(overlay, mouseX, mouseY, d);
-            overlay.show(graphics, d.x * pixels, d.y * pixels);
+            overlay.show(graphics, Math.round(d.x * pixels), Math.round(d.y * pixels));
         }
         if (activeModal != null) {
             graphics.fill(0, 0, width, height, 0x88000000);
-            int x = (width - MODAL_W) / 2, y = (height - MODAL_H) / 2;
+            int x = winX + (winW - MODAL_W) / 2, y = winY + (winH - MODAL_H) / 2;
             overlay.begin(x, y, MODAL_W, MODAL_H, pixels);
             drawNumericModal(overlay, mouseX, mouseY, activeModal, x, y);
-            overlay.show(graphics, x * pixels, y * pixels);
+            overlay.show(graphics, Math.round(x * pixels), Math.round(y * pixels));
             modalInput.visible = true;
         } else if (searching) {
             searchInput.visible = true;
@@ -1015,8 +1024,8 @@ public final class SkyTrackConfigScreen extends Screen {
             return true;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            double mx = event.x();
-            double my = event.y();
+            double mx = event.x() / zoom;
+            double my = event.y() / zoom;
             if (!overlayZones.isEmpty()) {
                 for (int i = overlayZones.size() - 1; i >= 0; i--) {
                     Zone z = overlayZones.get(i);
@@ -1046,11 +1055,11 @@ public final class SkyTrackConfigScreen extends Screen {
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         if (activeSlider != null) {
-            applySlider(event.x());
+            applySlider(event.x() / zoom);
             return true;
         }
         if (draggingSummaryIdx >= 0 && !config.summaryLines.isEmpty()) {
-            int targetIdx = (int) Math.floor((event.y() - (summaryListY + 3)) / SUMMARY_ROW_H);
+            int targetIdx = (int) Math.floor((event.y() / zoom - (summaryListY + 3)) / SUMMARY_ROW_H);
             targetIdx = Math.max(0, Math.min(config.summaryLines.size() - 1, targetIdx));
             if (targetIdx != draggingSummaryIdx) {
                 swapSummary(draggingSummaryIdx, targetIdx);
@@ -1071,7 +1080,7 @@ public final class SkyTrackConfigScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (activeDropdown != null || activeModal != null) return true;
-        if (RenderUtil.inside(mouseX, mouseY, contentX - 4, contentY, contentW + 16, contentH)) {
+        if (RenderUtil.inside(mouseX / zoom, mouseY / zoom, contentX - 4, contentY, contentW + 16, contentH)) {
             this.scrollY = Math.max(0.0, Math.min(maxScrollY, this.scrollY - scrollY * 24.0));
             return true;
         }

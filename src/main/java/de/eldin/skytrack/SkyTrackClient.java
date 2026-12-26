@@ -74,13 +74,13 @@ public final class SkyTrackClient implements ClientModInitializer {
 
         // Commands: /skytrack, /st, /ghost
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> {
-            dispatcher.register(ClientCommands.literal("skytrack")
-                    .executes(c -> { openConfigNextTick = true; return Command.SINGLE_SUCCESS; })
-                    .then(ClientCommands.literal("hud").executes(c -> { openEditorNextTick = true; return Command.SINGLE_SUCCESS; }))
-                    .then(ClientCommands.literal("reset").executes(c -> { tracker.resetSession(); return Command.SINGLE_SUCCESS; }))
-                    .then(ClientCommands.literal("pause").executes(c -> { tracker.togglePause(); return Command.SINGLE_SUCCESS; })));
-            dispatcher.register(ClientCommands.literal("st")
-                    .executes(c -> { openConfigNextTick = true; return Command.SINGLE_SUCCESS; }));
+            for (String name : new String[]{"skytrack", "st"}) {
+                dispatcher.register(ClientCommands.literal(name)
+                        .executes(c -> { openConfigNextTick = true; return Command.SINGLE_SUCCESS; })
+                        .then(ClientCommands.literal("hud").executes(c -> { openEditorNextTick = true; return Command.SINGLE_SUCCESS; }))
+                        .then(ClientCommands.literal("reset").executes(c -> { tracker.resetSession(); return Command.SINGLE_SUCCESS; }))
+                        .then(ClientCommands.literal("pause").executes(c -> { tracker.togglePause(); return Command.SINGLE_SUCCESS; })));
+            }
             dispatcher.register(ClientCommands.literal("ghost")
                     .executes(c -> { openConfigNextTick = true; return Command.SINGLE_SUCCESS; }));
         });
@@ -139,7 +139,7 @@ public final class SkyTrackClient implements ClientModInitializer {
             priceService.shutdown();
         });
 
-        LOGGER.info("SkyTrack (Ghost Profit Tracker) initialized! Use /skytrack or Right Shift.");
+        LOGGER.info("SkyTrack (Ghost Profit Tracker) initialized! Use /st or Right Shift.");
     }
 
     public static SkyTrackConfig getConfig() {
